@@ -7,6 +7,10 @@ import { applyTaskSuggestion } from '../utils/taskSuggestions';
 import { saveTaskWithoutAnalysis } from '../utils/taskCreationFlow';
 
 import { taskService } from '../services/taskService';
+import { useAuth } from '../context/AuthContext';
+import { classifyWeatherSensitivity, weatherSensitivityLabels } from '../utils/weatherSensitivity';
+import { taskSaveErrorMessage } from '../utils/taskSaveError';
+import { applyAutomaticDueDate, detectTaskDueDate, formatDateChoice, getBrowserTimezone, getLocalDateKey } from '../utils/taskDateAutofill';
 
 const defaultValues = {
   title: '',
@@ -19,6 +23,7 @@ const defaultValues = {
   scheduled_start_date: '',
   scheduled_start_time: '',
   location: '',
+  weather_sensitivity: 'unknown',
   latitude: null,
   longitude: null,
 };
@@ -31,10 +36,11 @@ const defaultFactors = {
 };
 
 const sourceLabels = {
-  ai: 'AI suggestion',
-  heuristic: 'Keyword match',
+  ai: 'Gemini suggestion',
+  heuristic: 'Task-wording suggestion',
   default: 'Default',
   calendar: 'Calendar',
+  pending_tasks: 'Your pending tasks',
 };
 
 function AutoFactorRow({ label, value, source, reason, loading }) {
@@ -61,7 +67,10 @@ function AutoFactorRow({ label, value, source, reason, loading }) {
 }
 
 export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loading = false, suggestions = [], initialSuggestion = null }) {
+  const { user } = useAuth();
   const [form, setForm] = useState(defaultValues);
+  const [locationMode, setLocationMode] = useState('none');
+  const [weatherSensitivityMode, setWeatherSensitivityMode] = useState('automatic');
   const [factors, setFactors] = useState(defaultFactors);
   const [importanceOverride, setImportanceOverride] = useState(null);
   const [errors, setErrors] = useState({});
@@ -73,12 +82,19 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
   const [descriptionError, setDescriptionError] = useState(null);
   const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState('');
   const [pendingSuggestion, setPendingSuggestion] = useState(null);
+  const [dueDateDetection, setDueDateDetection] = useState({ status: 'none' });
+  const [dueDateDetectionRevision, setDueDateDetectionRevision] = useState(0);
   const previewTimerRef = useRef(null);
   const previewRequestIdRef = useRef(0);
   const descriptionRequestInFlightRef = useRef(false);
   const submitRequestInFlightRef = useRef(false);
+  const dueDateModeRef = useRef('automatic');
+  const autoDueDateAppliedRef = useRef(false);
+  const userRef = useRef(user);
+  userRef.current = user;
 
   useEffect(() => {
+    const currentUser = userRef.current;
     if (task) {
       setForm({
         title: task.title || '',
@@ -91,9 +107,12 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
         scheduled_start_date: task.scheduled_start_date || '',
         scheduled_start_time: task.scheduled_start_time?.slice(0, 5) || '',
         location: task.location || '',
+        weather_sensitivity: task.weather_sensitivity || 'unknown',
         latitude: task.latitude ?? null,
         longitude: task.longitude ?? null,
       });
+      setLocationMode('task');
+      setWeatherSensitivityMode(task.weather_sensitivity_source === 'user' ? 'manual' : 'automatic');
       setFactors({
         importance: task.importance || 5,
         urgency: task.urgency || 5,
@@ -101,11 +120,26 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
         current_workload: task.current_workload || 5,
       });
       setImportanceOverride(task.importance_source === 'user' ? Number(task.importance) : null);
+      dueDateModeRef.current = 'manual';
     } else {
-      setForm(initialSuggestion ? applyTaskSuggestion(defaultValues, initialSuggestion, true).form : defaultValues);
+      const suggested = initialSuggestion ? applyTaskSuggestion(defaultValues, initialSuggestion, true).form : defaultValues;
+      const savedLocation = currentUser?.city ? { location: currentUser.city, latitude: currentUser.city_latitude ?? null, longitude: currentUser.city_longitude ?? null } : {};
+      const timezone = getBrowserTimezone(currentUser?.timezone || currentUser?.time_zone);
+      setForm({
+        ...suggested,
+        ...savedLocation,
+        scheduled_start_date: suggested.scheduled_start_date || getLocalDateKey(new Date(), timezone),
+        weather_sensitivity: 'unknown',
+      });
+      setLocationMode(currentUser?.city ? 'profile' : 'none');
+      setWeatherSensitivityMode('automatic');
       setFactors(defaultFactors);
       setImportanceOverride(null);
+      dueDateModeRef.current = 'automatic';
     }
+    autoDueDateAppliedRef.current = false;
+    setDueDateDetection({ status: 'none' });
+    setDueDateDetectionRevision((revision) => revision + 1);
     setSelectedSuggestionIndex('');
     setPendingSuggestion(null);
     setErrors({});
@@ -115,6 +149,25 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
     setDescriptionError(null);
     setGeneratingDescription(false);
   }, [task, isOpen, initialSuggestion]);
+
+  useEffect(() => {
+    if (!isOpen || task || dueDateModeRef.current !== 'automatic') return;
+
+    const detection = detectTaskDueDate(form.title, form.description, {
+      timezone: getBrowserTimezone(user?.timezone || user?.time_zone),
+    });
+    setDueDateDetection(detection);
+    const next = applyAutomaticDueDate({
+      mode: dueDateModeRef.current,
+      dueDate: form.due_date,
+      autoApplied: autoDueDateAppliedRef.current,
+    }, detection);
+    autoDueDateAppliedRef.current = next.autoApplied;
+    if (next.dueDate !== form.due_date) {
+      setForm((previous) => ({ ...previous, due_date: next.dueDate }));
+      setErrors((previous) => previous.due_date ? { ...previous, due_date: null } : previous);
+    }
+  }, [form.title, form.description, form.due_date, isOpen, task, user?.timezone, user?.time_zone, dueDateDetectionRevision]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -184,13 +237,36 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+    if (name === 'due_date') {
+      dueDateModeRef.current = 'manual';
+      autoDueDateAppliedRef.current = false;
+      setDueDateDetection({ status: 'manual' });
+    }
     setForm((prev) => ({
       ...prev,
       [name]: value,
     }));
-    if (errors[name]) {
-      setErrors((prev) => ({ ...prev, [name]: null }));
+    if (errors[name] || errors.general) {
+      setErrors((prev) => {
+        const next = { ...prev, [name]: null };
+        delete next.general;
+        return next;
+      });
     }
+  };
+
+  const resumeDueDateDetection = () => {
+    dueDateModeRef.current = 'automatic';
+    autoDueDateAppliedRef.current = false;
+    setDueDateDetectionRevision((revision) => revision + 1);
+  };
+
+  const confirmDetectedDueDate = (date) => {
+    dueDateModeRef.current = 'manual';
+    autoDueDateAppliedRef.current = false;
+    setForm((previous) => ({ ...previous, due_date: date }));
+    setDueDateDetection({ status: 'confirmed', date });
+    setErrors((previous) => ({ ...previous, due_date: null }));
   };
 
   const handleUseSuggestion = () => {
@@ -222,6 +298,7 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
   };
 
   const handleLocationChange = (locationData) => {
+    setLocationMode('custom');
     setForm((prev) => ({
       ...prev,
       location: locationData.location,
@@ -230,6 +307,23 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
     }));
   };
 
+  const handleLocationQueryChange = (location) => {
+    setLocationMode(location.trim() ? 'custom' : 'none');
+    setForm((prev) => ({ ...prev, location, latitude: null, longitude: null }));
+  };
+
+  const clearTaskLocation = () => {
+    setLocationMode('none');
+    setForm((prev) => ({ ...prev, location: '', latitude: null, longitude: null }));
+  };
+
+  const useProfileLocation = () => {
+    if (!user?.city) return;
+    setLocationMode('profile');
+    setForm((prev) => ({ ...prev, location: user.city, latitude: user.city_latitude ?? null, longitude: user.city_longitude ?? null }));
+  };
+
+  const detectedWeather = classifyWeatherSensitivity(form);
   const handleGenerateDescription = async () => {
     if (descriptionRequestInFlightRef.current) return;
     if (!form.title.trim()) {
@@ -257,6 +351,9 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
     if (!form.title.trim()) newErrors.title = 'Title is required';
     if (!form.due_date) newErrors.due_date = 'Due date is required';
     if (!form.scheduled_start_date && form.scheduled_start_time) newErrors.scheduled_start_date = 'Choose a start date before entering a start time.';
+    if (form.due_date && form.scheduled_start_date && form.due_date < form.scheduled_start_date) {
+      newErrors.due_date = 'Due date must be on or after the scheduled start date.';
+    }
     if (form.estimated_duration_hours !== '') {
       const hours = Number(form.estimated_duration_hours);
       const minutes = hoursToMinutes(hours);
@@ -274,7 +371,11 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
     const payload = {
       ...taskDetails,
       estimated_time_minutes: hoursToMinutes(durationHours),
+      weather_sensitivity_mode: weatherSensitivityMode,
     };
+    if (locationMode !== 'task') payload.location_mode = locationMode;
+    if (weatherSensitivityMode === 'manual') payload.weather_sensitivity = form.weather_sensitivity;
+    else delete payload.weather_sensitivity;
     if (importanceOverride !== null) payload.importance = Number(importanceOverride);
 
     submitRequestInFlightRef.current = true;
@@ -292,7 +393,9 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
           mapped.estimated_duration_hours = mapped.estimated_time_minutes;
           delete mapped.estimated_time_minutes;
         }
-        setErrors(mapped);
+        setErrors({ ...mapped, general: taskSaveErrorMessage(err) });
+      } else {
+        setErrors({ general: taskSaveErrorMessage(err) });
       }
     } finally {
       submitRequestInFlightRef.current = false;
@@ -321,6 +424,7 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
 
         <form onSubmit={handleSubmit} noValidate className="task-modal-form">
           <div className="task-modal-scroll">
+            {errors.general && <p className="form-alert-error mb-4" role="alert">{errors.general}</p>}
             {!task && suggestions.length > 0 && (
               <details className="mb-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-muted)]/40 p-3">
                 <summary className="cursor-pointer text-sm font-semibold text-[var(--app-text)]">Suggested task ideas <span className="font-normal text-[var(--app-text-muted)]">(optional)</span></summary>
@@ -412,7 +516,7 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
                     <input id="task-scheduled-start-date" type="date" name="scheduled_start_date" value={form.scheduled_start_date} onChange={handleChange} className="input task-modal-input" aria-invalid={Boolean(errors.scheduled_start_date)} />
                   </div>
                   {errors.scheduled_start_date && <p className="form-error">{errors.scheduled_start_date}</p>}
-                  <p className="task-field-hint">Used to place the task on your timeline. Existing tasks remain unscheduled until you set a start.</p>
+                  <p className="task-field-hint">Defaults to today. Change or clear it to adjust the timeline; the start time stays optional.</p>
                 </div>
                 <div className="task-form-field">
                   <label className="label" htmlFor="task-scheduled-start-time">Scheduled start time <span>(optional)</span></label>
@@ -452,6 +556,46 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
                     <input id="task-due-date" type="date" name="due_date" value={form.due_date} onChange={handleChange} className="input task-modal-input" aria-invalid={Boolean(errors.due_date)} />
                   </div>
                   {errors.due_date && <p className="form-error">{errors.due_date}</p>}
+                  {!task && dueDateDetection.status === 'found' && (
+                    <p className="task-field-hint" role="status">
+                      {dueDateDetection.expression?.toLowerCase() === 'next week'
+                        ? `“Next week” is interpreted as Sunday, ${formatDateChoice(dueDateDetection.date)}. You can edit the date below.`
+                        : `Due date detected from task ${dueDateDetection.source}. You can edit it below.`}
+                    </p>
+                  )}
+                  {!task && dueDateDetection.status === 'confirmed' && (
+                    <p className="task-field-hint" role="status">Detected due date confirmed. You can still edit it below.</p>
+                  )}
+                  {!task && dueDateDetection.status === 'ambiguous' && (
+                    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100" role="status">
+                      <p>Confirm which date you mean:</p>
+                      <div className="mt-1 flex flex-wrap gap-2">
+                        {dueDateDetection.candidates.map((candidate) => (
+                          <button key={candidate.date} type="button" className="btn btn-secondary btn-sm" onClick={() => confirmDetectedDueDate(candidate.date)}>
+                            {formatDateChoice(candidate.date)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {!task && dueDateDetection.status === 'suggested' && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--app-text-secondary)]" role="status">
+                      <span>Possible date found; confirm before using it as the deadline:</span>
+                      {dueDateDetection.candidates.map((candidate) => (
+                        <button key={candidate.date} type="button" className="btn btn-secondary btn-sm" onClick={() => confirmDetectedDueDate(candidate.date)}>
+                          {formatDateChoice(candidate.date)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {!task && dueDateDetection.status === 'invalid' && (
+                    <p className="form-error" role="status">The date in your task text is not valid. Choose a due date manually.</p>
+                  )}
+                  {!task && ['manual', 'confirmed'].includes(dueDateDetection.status) && (
+                    <button type="button" className="mt-1 text-xs font-semibold text-blue-600 hover:underline" onClick={resumeDueDateDetection}>
+                      Detect due date from task text
+                    </button>
+                  )}
                 </div>
 
                 <div className="task-form-field">
@@ -472,8 +616,30 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
                 <LocationSearch
                   value={{ location: form.location, latitude: form.latitude, longitude: form.longitude }}
                   onChange={handleLocationChange}
+                  onQueryChange={handleLocationQueryChange}
+                  onClear={clearTaskLocation}
+                  sourceLabel={locationMode === 'profile' ? 'Your saved Profile location' : ''}
                   error={errors.location}
                 />
+                {user?.city && locationMode !== 'profile' && <button type="button" className="mt-2 text-xs font-semibold text-blue-600 hover:underline" onClick={useProfileLocation}>Use saved Profile location</button>}
+              </div>
+              <div className="task-form-field mt-4">
+                <p className="label">Weather sensitivity</p>
+                {weatherSensitivityMode === 'automatic' ? (
+                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-muted)]/40 p-3">
+                    <p className="text-sm font-semibold text-[var(--app-text)]">Automatically detected: {weatherSensitivityLabels[detectedWeather.sensitivity]}</p>
+                    <p className="mt-1 text-xs text-[var(--app-text-secondary)]">{detectedWeather.explanation}</p>
+                    <button type="button" className="mt-2 text-xs font-semibold text-blue-600 hover:underline" onClick={() => { setForm((prev) => ({ ...prev, weather_sensitivity: detectedWeather.sensitivity })); setWeatherSensitivityMode('manual'); }}>Change</button>
+                  </div>
+                ) : (
+                  <div>
+                    <select id="task-weather-sensitivity" name="weather_sensitivity" value={form.weather_sensitivity} onChange={handleChange} className="input task-modal-input">
+                      {Object.entries(weatherSensitivityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+                    </select>
+                    <button type="button" className="mt-2 text-xs font-semibold text-blue-600 hover:underline" onClick={() => setWeatherSensitivityMode('automatic')}>Use automatic detection</button>
+                  </div>
+                )}
+                <p className="task-field-hint">{weatherSensitivityMode === 'manual' ? 'Selected by you. ' : ''}Weather guidance never changes your priority score.</p>
               </div>
             </section>
 
@@ -510,9 +676,9 @@ export default function TaskForm({ isOpen, onClose, onSubmit, task = null, loadi
                 <AutoFactorRow label="Urgency" value={factors.urgency} source="From deadline" reason={form.due_date ? 'Based on how soon it is due.' : 'Set a deadline to calculate.'} loading={false} />
                 <AutoFactorRow label="Time Availability" value={factors.time_availability} source={calendarContext ? sourceLabels[calendarContext.source] || 'Calendar' : 'Calendar'} reason={calendarContext?.reason_time_availability} loading={analyzingFactors && form.title.trim().length >= 3} />
                 <AutoFactorRow label="Current Workload" value={factors.current_workload} source={calendarContext ? sourceLabels[calendarContext.source] || 'Calendar' : 'Calendar'} reason={calendarContext?.reason_current_workload} loading={analyzingFactors && form.title.trim().length >= 3} />
-                {importanceAnalysis && !analyzingFactors && <p className="text-xs text-[var(--app-text-muted)] mt-3 flex items-center gap-1"><FiClock size={12} /> Importance confidence: {importanceAnalysis.confidence}%</p>}
-                {calendarContext?.commitments_count > 0 && !analyzingFactors && <p className="text-xs text-[var(--app-text-muted)] mt-1 flex items-center gap-1"><FiCalendar size={12} /> {calendarContext.commitments_count} upcoming calendar commitment(s) considered</p>}
-                <p className="text-xs text-[var(--app-text-muted)] mt-3">Calculated automatically from task details and your calendar.</p>
+                    {importanceAnalysis && !analyzingFactors && <p className="text-xs text-[var(--app-text-muted)] mt-3">{importanceAnalysis.source === 'ai' ? 'Gemini suggests importance only; Contextify calculates the final priority with its fixed formula.' : 'This is a task-wording suggestion; Contextify calculates the final priority with its fixed formula.'}</p>}
+                {calendarContext?.commitments_count > 0 && !analyzingFactors && <p className="text-xs text-[var(--app-text-muted)] mt-1 flex items-center gap-1"><FiCalendar size={12} /> {calendarContext.commitments_count} pending task(s) with deadlines considered</p>}
+                <p className="text-xs text-[var(--app-text-muted)] mt-3">Calculated automatically from task details, deadlines, and your saved daily capacity.</p>
               </div>
             </details>
           </div>

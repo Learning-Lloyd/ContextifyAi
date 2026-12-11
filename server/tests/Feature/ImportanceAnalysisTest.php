@@ -41,7 +41,6 @@ class ImportanceAnalysisTest extends TestCase
             'https://gemini.test/*' => Http::response([
                 'candidates' => [['content' => ['parts' => [['text' => json_encode([
                             'importance' => 9,
-                            'confidence' => 88,
                             'reason' => 'This capstone chapter is a major academic milestone with high consequences if delayed.',
                         ])]]]]],
             ]),
@@ -55,7 +54,7 @@ class ImportanceAnalysisTest extends TestCase
 
         $this->assertSame('ai', $result['source']);
         $this->assertSame(9, $result['importance']);
-        $this->assertSame(88, $result['confidence']);
+        $this->assertArrayNotHasKey('confidence', $result);
         $this->assertNotEmpty($result['reason']);
 
         Http::assertSent(function ($request) {
@@ -74,7 +73,6 @@ class ImportanceAnalysisTest extends TestCase
             'https://gemini.test/*' => Http::response([
                 'candidates' => [['content' => ['parts' => [['text' => json_encode([
                             'importance' => 8,
-                            'confidence' => 82,
                             'reason' => 'Final exam preparation has significant academic impact.',
                         ])]]]]],
             ]),
@@ -93,7 +91,7 @@ class ImportanceAnalysisTest extends TestCase
 
         $this->assertSame('ai', $analysis['source']);
         $this->assertSame(8, $analysis['importance']);
-        $this->assertSame(82, $analysis['confidence']);
+        $this->assertArrayNotHasKey('confidence', $analysis);
         $this->assertNotEmpty($analysis['reason']);
     }
 
@@ -107,6 +105,7 @@ class ImportanceAnalysisTest extends TestCase
         $this->assertSame('heuristic', $result['source']);
         $this->assertGreaterThanOrEqual(1, $result['importance']);
         $this->assertLessThanOrEqual(10, $result['importance']);
+        $this->assertArrayNotHasKey('confidence', $result);
     }
 
     public function test_importance_analysis_falls_back_to_heuristic_when_ai_request_fails(): void
@@ -189,5 +188,19 @@ class ImportanceAnalysisTest extends TestCase
             ]);
 
         Http::assertSentCount(1);
+    }
+
+    public function test_invalid_description_shape_returns_a_clear_fallback_error(): void
+    {
+        Http::fake([
+            'https://gemini.test/*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => '{"description":{"unexpected":"object"}}']]]]],
+            ]),
+        ]);
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/tasks/generate-description', ['title' => 'Prepare study notes'])
+            ->assertStatus(503)
+            ->assertJsonPath('message', 'Google Gemini returned an unreadable response. Please try again shortly.');
     }
 }

@@ -22,7 +22,7 @@ class RecommendationConsistencyTest extends TestCase
             'source' => 'heuristic',
         ]);
 
-        return new DecisionService(new ExplanationService(), $ai);
+        return new DecisionService(new ExplanationService(), $ai, new \App\Services\WeatherFeasibilityService());
     }
 
     private function task(int $id, string $title, array $overrides = []): array

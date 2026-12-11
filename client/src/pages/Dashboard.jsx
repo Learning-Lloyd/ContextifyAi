@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FiArrowRight, FiArrowUpRight, FiCalendar, FiCheckCircle, FiClock, FiPlus, FiZap } from 'react-icons/fi';
+import { FiArrowRight, FiArrowUpRight, FiCalendar, FiCheckCircle, FiClock, FiPlus, FiTarget, FiZap } from 'react-icons/fi';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Layout from '../components/Layout';
 import TaskForm from '../components/TaskForm';
 import WeatherWidget from '../components/WeatherWidget';
+import WeatherFeasibilityNotice from '../components/WeatherFeasibilityNotice';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { useToast } from '../hooks/useToast';
 import { dashboardService } from '../services/dashboardService';
@@ -13,6 +14,8 @@ import { goalsService } from '../services/goalsService';
 import { getCountdownLabel } from '../utils/taskUtils';
 import { formatMinutesAsHours } from '../utils/duration';
 import { createTaskSuggestions } from '../utils/taskSuggestions';
+import { goalMatchBasis, matchingActiveGoals } from '../utils/taskGoalContext';
+import { taskSaveErrorMessage } from '../utils/taskSaveError';
 
 
 const factors = [
@@ -114,7 +117,7 @@ export default function Dashboard() {
       await fetchDashboard();
       return created;
     } catch (error) {
-      showToast('Could not save this task', 'error');
+      showToast(taskSaveErrorMessage(error), 'error');
       throw error;
     } finally {
       setFormLoading(false);
@@ -155,6 +158,7 @@ export default function Dashboard() {
     : [];
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening';
   const weeklyGoals = goals;
+  const focusGoalMatches = focusTask ? matchingActiveGoals(focusTask, weeklyGoals) : [];
 
   return (
     <Layout>
@@ -228,6 +232,13 @@ export default function Dashboard() {
               <div className="focus-label"><FiZap size={14} /> CONTEXTIFY RECOMMENDS <span>#{focusTask.rank || 1} · {focusTask.priority_level} · {focusTask.priority_score != null ? `${Number(focusTask.priority_score).toFixed(1)}/10` : 'score unavailable'}</span></div>
               <Link to={`/tasks/${focusTask.id}`} className="focus-title-link"><h2 id="focus-heading">{focusTask.title}</h2></Link>
               {focusTask.description && <p className="focus-description">{focusTask.description}</p>}
+              <WeatherFeasibilityNotice assessment={focusTask.weather_feasibility} />
+              {focusGoalMatches.slice(0, 2).map((goal) => (
+                <p key={goal.id} className="mt-3 flex items-start gap-2 text-xs text-[var(--app-text-secondary)]">
+                  <FiTarget className="mt-0.5 shrink-0 text-blue-600" aria-hidden="true" />
+                  <span><strong>Goal context:</strong> This task matches the {goalMatchBasis(goal)} tracked for “{goal.title}”. Tasks are not explicitly linked to goals.</span>
+                </p>
+              ))}
               <div className="focus-metadata">
                 <span><FiCalendar /> {dateLabel(focusTask.due_date)}{focusTask.due_time ? ` · ${focusTask.due_time.slice(0, 5)}` : ''}</span>
                 {getCountdownLabel(focusTask.due_date, focusTask.due_time) && <span className="task-countdown">{getCountdownLabel(focusTask.due_date, focusTask.due_time)}</span>}

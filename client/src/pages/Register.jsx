@@ -5,6 +5,7 @@ import Logo from '../components/Logo';
 import AuthDecorations from '../components/AuthDecorations';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { getAuthErrorMessage } from '../utils/authError';
 
 export default function Register() {
   const { register } = useAuth();
@@ -31,6 +32,10 @@ export default function Register() {
 
     try {
       const result = await register(form);
+      if (result.token) {
+        navigate('/dashboard', { replace: true });
+        return;
+      }
       sessionStorage.setItem('contextify-pending-verification-email', form.email);
       navigate('/verify-email', {
         replace: true,
@@ -45,7 +50,7 @@ export default function Register() {
         });
         setErrors(mapped);
       } else {
-        setErrors({ general: err.response?.data?.message || 'Registration failed. Please try again.' });
+        setErrors({ general: getAuthErrorMessage(err, 'register') });
       }
     } finally {
       setLoading(false);

@@ -1,8 +1,7 @@
 import { FiAlertTriangle, FiAward, FiCheckCircle, FiCloud, FiList } from 'react-icons/fi';
 import { weatherIcon } from '../utils/taskUtils';
-import DecisionConfidenceBadge from './DecisionConfidenceBadge';
 
-export default function DecisionSummaryCard({ summary, confidence }) {
+export default function DecisionSummaryCard({ summary }) {
   if (!summary) return null;
 
   return (
@@ -11,7 +10,6 @@ export default function DecisionSummaryCard({ summary, confidence }) {
         <div>
           <h2 className="text-base font-bold text-[var(--app-text)]">Analysis results</h2>
         </div>
-        {confidence && <DecisionConfidenceBadge confidence={confidence} showGap />}
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -84,11 +82,6 @@ export default function DecisionSummaryCard({ summary, confidence }) {
         </div>
       )}
 
-      {confidence?.explanation && (
-        <p className="text-xs text-[var(--app-text-muted)] pt-2 border-t border-[var(--app-border)]">
-          {confidence.explanation}
-        </p>
-      )}
     </div>
   );
 }

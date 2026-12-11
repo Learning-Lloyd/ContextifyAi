@@ -14,7 +14,6 @@ class ImportanceAnalysisService
         if ($title === '') {
             return [
                 'importance' => 5,
-                'confidence' => 0,
                 'reason' => 'Enter a task title to receive an importance suggestion.',
                 'source' => 'default',
             ];
@@ -36,15 +35,14 @@ You suggest task importance for a prioritization system. You must NEVER compute 
 Return ONLY valid JSON with this exact shape:
 {
   "importance": <integer 1-10>,
-  "confidence": <integer 0-100>,
   "reason": "<one concise sentence explaining the importance suggestion>"
 }
 
 Rules:
 - importance must be between 1 and 10
-- confidence must be between 0 and 100
 - reason must be plain language for the user
 - base importance on impact, consequences, and stakes described in the task
+- Do not provide a numerical confidence or accuracy estimate
 PROMPT;
 
         $privacy = new AiPrivacyFilter();
@@ -56,28 +54,23 @@ PROMPT;
         }
 
         $importance = $parsed['importance'] ?? null;
-        $confidence = $parsed['confidence'] ?? null;
-        $reason = trim((string) ($parsed['reason'] ?? ''));
+        $reason = is_string($parsed['reason'] ?? null)
+            ? trim(strip_tags($parsed['reason']))
+            : '';
 
         if (! is_numeric($importance)
             || (int) $importance != $importance
             || (int) $importance < 1
             || (int) $importance > 10
-            || ! is_numeric($confidence)
-            || (int) $confidence != $confidence
-            || (int) $confidence < 0
-            || (int) $confidence > 100
             || $reason === '') {
             return null;
         }
 
         $importance = (int) $importance;
-        $confidence = (int) $confidence;
 
         return [
             'importance' => $importance,
-            'confidence' => $confidence,
-            'reason' => $reason,
+            'reason' => mb_substr($reason, 0, 300),
             'source' => 'ai',
         ];
     }
@@ -122,15 +115,12 @@ PROMPT;
         }
 
         $importance = max(1, min(10, $score));
-        $confidence = min(95, 55 + count($signals) * 10);
-
         $reason = count($signals) > 0
             ? 'Suggested importance is based on task wording: ' . implode('; ', $signals) . '.'
             : 'Suggested importance uses a neutral baseline because no strong impact signals were detected.';
 
         return [
             'importance' => $importance,
-            'confidence' => $confidence,
             'reason' => $reason,
             'source' => 'heuristic',
         ];

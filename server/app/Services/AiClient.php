@@ -23,6 +23,11 @@ class AiClient
         return $this->lastFailure;
     }
 
+    public function rejectMalformedResponse(): void
+    {
+        $this->lastFailure = ['category' => 'malformed_response', 'status' => 200, 'retry_after' => null];
+    }
+
     public function unavailableMessage(string $feature = 'AI help'): string
     {
         $failure = $this->lastFailure ?? [];
@@ -61,12 +66,8 @@ class AiClient
         }
 
         $decoded = json_decode($content, true);
-        if (! is_array($decoded) && preg_match('/\{[\s\S]*\}/', $content, $matches)) {
-            $decoded = json_decode($matches[0], true);
-        }
-
         if (! is_array($decoded)) {
-            $this->lastFailure = ['category' => 'malformed_response', 'status' => null, 'body' => null, 'retry_after' => null];
+            $this->lastFailure = ['category' => 'malformed_response', 'status' => null, 'retry_after' => null];
             return null;
         }
 
@@ -82,7 +83,7 @@ class AiClient
     {
         $this->lastFailure = null;
         if (! $this->isConfigured()) {
-            $this->lastFailure = ['category' => 'not_configured', 'status' => null, 'body' => null, 'retry_after' => null];
+            $this->lastFailure = ['category' => 'not_configured', 'status' => null, 'retry_after' => null];
 
             return null;
         }
@@ -127,16 +128,13 @@ class AiClient
                 $this->lastFailure = [
                     'category' => 'network_error',
                     'status' => null,
-                    'body' => null,
                     'retry_after' => null,
-                    'message' => mb_substr($exception->getMessage(), 0, 500),
                 ];
                 Log::warning('AI API request could not be completed', [
                     'provider' => config('ai.provider'),
                     'model' => config('ai.model'),
                     'category' => 'network_error',
                     'exception' => $exception::class,
-                    'exception_message' => $this->lastFailure['message'],
                 ]);
 
                 return null;
@@ -149,7 +147,7 @@ class AiClient
                     ? $response->json('candidates.0.content.parts.0.text')
                     : $response->json('choices.0.message.content');
                 if (! is_string($content) || trim($content) === '') {
-                    $this->lastFailure = ['category' => 'malformed_response', 'status' => 200, 'body' => null, 'retry_after' => null];
+                    $this->lastFailure = ['category' => 'malformed_response', 'status' => 200, 'retry_after' => null];
                     Log::warning('AI provider returned an empty or malformed response', [
                         'provider' => config('ai.provider'), 'model' => config('ai.model'), 'category' => 'malformed_response',
                     ]);
@@ -179,16 +177,6 @@ class AiClient
             $status >= 500 => 'provider_error',
             default => 'http_error',
         };
-        $rawBody = $response->body();
-        $configuredKey = (string) config('ai.api_key', '');
-        if ($configuredKey !== '') {
-            $rawBody = str_replace($configuredKey, '[redacted]', $rawBody);
-        }
-        $body = mb_substr($rawBody, 0, 4000);
-        $providerMessage = (string) ($response->json('error.message') ?? $response->json('message') ?? '');
-        if ($configuredKey !== '') {
-            $providerMessage = str_replace($configuredKey, '[redacted]', $providerMessage);
-        }
         $quotaScope = null;
         foreach ((array) $response->json('error.details', []) as $detail) {
             if (! is_array($detail) || ! str_contains((string) ($detail['@type'] ?? ''), 'QuotaFailure')) {
@@ -204,10 +192,8 @@ class AiClient
         $this->lastFailure = [
             'category' => $category,
             'status' => $status,
-            'body' => $body,
             'retry_after' => $this->retryAfterValue($response),
             'quota_scope' => $quotaScope,
-            'message' => mb_substr($providerMessage, 0, 500),
         ];
 
         Log::warning('AI API request failed', [
@@ -216,7 +202,6 @@ class AiClient
             'category' => $category,
             'status' => $status,
             'retry_after' => $this->lastFailure['retry_after'],
-            'response_body' => $body,
         ]);
     }
 
@@ -230,7 +215,6 @@ class AiClient
         $this->lastFailure = [
             'category' => $category,
             'status' => null,
-            'body' => null,
             'retry_after' => null,
             'message' => $message,
         ];

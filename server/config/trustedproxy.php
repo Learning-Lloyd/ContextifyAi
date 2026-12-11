@@ -1,5 +1,7 @@
 <?php
 
+use Illuminate\Http\Request;
+
 $trustedProxyAddresses = trim((string) env('TRUSTED_PROXIES', ''));
 
 return [
@@ -10,4 +12,11 @@ return [
         : ($trustedProxyAddresses === '*'
             ? '*'
             : array_values(array_filter(array_map('trim', explode(',', $trustedProxyAddresses))))),
+
+    // Accept only the standard forwarded headers used by Laravel/Symfony.
+    'headers' => Request::HEADER_X_FORWARDED_FOR
+        | Request::HEADER_X_FORWARDED_HOST
+        | Request::HEADER_X_FORWARDED_PORT
+        | Request::HEADER_X_FORWARDED_PROTO
+        | Request::HEADER_X_FORWARDED_PREFIX,
 ];

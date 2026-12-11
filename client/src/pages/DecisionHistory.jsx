@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { FiClock, FiCpu, FiGitMerge } from 'react-icons/fi';
-import DecisionConfidenceBadge from '../components/DecisionConfidenceBadge';
 import Layout from '../components/Layout';
 import EmptyState from '../components/EmptyState';
 import LoadingSkeleton from '../components/LoadingSkeleton';
@@ -86,9 +85,6 @@ export default function DecisionHistory() {
                         </div>
                       </div>
 
-                      {entry.confidence && (
-                        <DecisionConfidenceBadge confidence={entry.confidence} />
-                      )}
                     </div>
 
                     {isAnalysis && (

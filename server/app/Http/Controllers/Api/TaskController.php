@@ -4,12 +4,16 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Task;
+use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\DeadlineUrgencyService;
 use App\Services\ExplanationService;
 use App\Services\TaskScoringService;
 use App\Services\TaskAnalysisStatusService;
+use App\Services\TaskContextInputResolver;
+use App\Services\TaskWeatherAssessmentService;
 use App\Services\WeatherService;
+use App\Services\WeatherSensitivityClassifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -20,7 +24,10 @@ class TaskController extends Controller
         private readonly WeatherService $weatherService,
         private readonly ExplanationService $explanationService,
         private readonly AuditLogService $auditLogService,
-        private readonly TaskScoringService $taskScoringService
+        private readonly TaskScoringService $taskScoringService,
+        private readonly TaskContextInputResolver $taskContextInputResolver,
+        private readonly WeatherSensitivityClassifier $weatherSensitivityClassifier,
+        private readonly TaskWeatherAssessmentService $taskWeatherAssessmentService
     ) {
     }
 
@@ -90,13 +97,17 @@ class TaskController extends Controller
         $query->orderBy('id');
 
         $taskModels = $query->get();
+        $weatherAssessmentById = $this->taskWeatherAssessmentService->assessMany(
+            $taskModels->map(fn (Task $task) => $task->toArray())->all(),
+            $request->user()
+        );
         $pendingRankById = $this->pendingRankMap($request->user());
         $analysisService = app(TaskAnalysisStatusService::class);
         $analysisStatus = $analysisService->forTasks($request->user(), $taskModels);
         $analysisDetails = $analysisService->analysisDetailsForTasks($request->user(), $taskModels, $this->clientTimezone($request));
         $timezone = $this->clientTimezone($request);
-        $tasks = $taskModels->map(function (Task $task) use ($analysisStatus, $timezone, $pendingRankById) {
-            return array_merge($this->formatTask($task, false, $timezone), [
+        $tasks = $taskModels->map(function (Task $task) use ($analysisStatus, $timezone, $pendingRankById, $weatherAssessmentById) {
+            return array_merge($this->formatTask($task, false, $timezone), $weatherAssessmentById[$task->id] ?? [], [
                 'analyzed' => $analysisStatus[$task->id] ?? false,
                 'rank' => $pendingRankById[$task->id] ?? null,
             ]);
@@ -124,12 +135,13 @@ class TaskController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $this->validateTask($request);
+        $validated = $this->taskContextInputResolver->forCreate($request->user(), $validated);
         $validated = $this->applyAutomaticScoringFactors($request, $validated);
         $validated = $this->weatherService->applyWeatherToTaskData($validated);
 
         $task = $request->user()->tasks()->create($validated);
         $pendingRankById = $this->pendingRankMap($request->user());
-        $taskData = $this->formatTask($task, false, $this->clientTimezone($request));
+        $taskData = $this->formatTask($task, false, $this->clientTimezone($request), $request->user());
         unset($taskData['priority_score']);
 
         $this->auditLogService->log($request->user()->id, 'task_create', $request, [
@@ -153,6 +165,15 @@ class TaskController extends Controller
 
         $freshTask = $task->fresh();
         $taskData = $this->formatTask($freshTask, true, $this->clientTimezone($request));
+        $weatherCandidates = $request->user()->tasks()->active()->get();
+        if (! $weatherCandidates->contains('id', $freshTask->id)) {
+            $weatherCandidates->push($freshTask);
+        }
+        $taskWeather = $this->taskWeatherAssessmentService->assessMany(
+            $weatherCandidates->map(fn (Task $candidate) => $candidate->toArray())->all(),
+            $request->user()
+        );
+        $taskData = array_merge($taskData, $taskWeather[$freshTask->id] ?? []);
         $taskData['analyzed'] = app(TaskAnalysisStatusService::class)
             ->forTasks($request->user(), collect([$freshTask]))[$freshTask->id] ?? false;
         $analysisDetails = app(TaskAnalysisStatusService::class)
@@ -168,7 +189,7 @@ class TaskController extends Controller
         $this->authorizeTask($request, $task);
 
         return response()->json([
-            'task' => $this->formatTask($task, true, $this->clientTimezone($request)),
+            'task' => $this->formatTask($task, true, $this->clientTimezone($request), $request->user()),
         ]);
     }
 
@@ -176,7 +197,8 @@ class TaskController extends Controller
     {
         $this->authorizeTask($request, $task);
 
-        $validated = $this->validateTask($request, false);
+        $validated = $this->validateTask($request, false, $task);
+        $validated = $this->taskContextInputResolver->forUpdate($request->user(), $validated, $task);
         $validated = $this->applyAutomaticScoringFactors($request, $validated, $task);
         $validated = $this->weatherService->applyWeatherToTaskData($validated);
         $task->update($validated);
@@ -190,7 +212,7 @@ class TaskController extends Controller
         return response()->json([
             'message' => 'Task updated successfully',
             'task' => array_merge(
-                $this->formatTask($task->fresh(), true, $this->clientTimezone($request)),
+                $this->formatTask($task->fresh(), true, $this->clientTimezone($request), $request->user()),
                 ['rank' => $pendingRankById[$task->id] ?? null]
             ),
         ]);
@@ -227,7 +249,7 @@ class TaskController extends Controller
 
         return response()->json([
             'message' => 'Task status updated',
-            'task' => $this->formatTask($task->fresh(), false, $this->clientTimezone($request)),
+            'task' => $this->formatTask($task->fresh(), false, $this->clientTimezone($request), $request->user()),
         ]);
     }
 
@@ -243,7 +265,7 @@ class TaskController extends Controller
 
         return response()->json([
             'message' => 'Task archived successfully',
-            'task' => $this->formatTask($task->fresh(), false, $this->clientTimezone($request)),
+            'task' => $this->formatTask($task->fresh(), false, $this->clientTimezone($request), $request->user()),
         ]);
     }
 
@@ -259,7 +281,7 @@ class TaskController extends Controller
 
         return response()->json([
             'message' => 'Task restored successfully',
-            'task' => $this->formatTask($task->fresh(), false, $this->clientTimezone($request)),
+            'task' => $this->formatTask($task->fresh(), false, $this->clientTimezone($request), $request->user()),
         ]);
     }
 
@@ -280,11 +302,11 @@ class TaskController extends Controller
 
         return response()->json([
             'message' => 'Task duplicated successfully',
-            'task' => $this->formatTask($copy, false, $this->clientTimezone($request)),
+            'task' => $this->formatTask($copy, false, $this->clientTimezone($request), $request->user()),
         ], 201);
     }
 
-    private function validateTask(Request $request, bool $requireTitle = true): array
+    private function validateTask(Request $request, bool $requireTitle = true, ?Task $existingTask = null): array
     {
         $rules = [
             'title' => ($requireTitle ? 'required' : 'sometimes') . '|string|max:255',
@@ -293,6 +315,9 @@ class TaskController extends Controller
             'notes' => 'nullable|string',
             'estimated_time_minutes' => 'nullable|integer|min:1|max:10080',
             'location' => 'nullable|string|max:255',
+            'weather_sensitivity' => 'required_if:weather_sensitivity_mode,manual|nullable|in:indoor,outdoor,travel_dependent,weather_independent,unknown',
+            'weather_sensitivity_mode' => 'sometimes|in:automatic,manual',
+            'location_mode' => 'sometimes|in:profile,custom,none',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'due_date' => ($requireTitle ? 'required' : 'sometimes') . '|date',
@@ -303,7 +328,19 @@ class TaskController extends Controller
             'importance' => 'sometimes|required|integer|min:1|max:10',
         ];
 
-        return $request->validate($rules);
+        $validated = $request->validate($rules);
+        $dueDate = $validated['due_date'] ?? $existingTask?->due_date?->format('Y-m-d');
+        $startDate = array_key_exists('scheduled_start_date', $validated)
+            ? $validated['scheduled_start_date']
+            : $existingTask?->scheduled_start_date?->format('Y-m-d');
+
+        if ($dueDate && $startDate && strtotime($dueDate) < strtotime($startDate)) {
+            throw ValidationException::withMessages([
+                'due_date' => 'The due date must be on or after the scheduled start date.',
+            ]);
+        }
+
+        return $validated;
     }
 
     /**
@@ -315,6 +352,19 @@ class TaskController extends Controller
     private function applyAutomaticScoringFactors(Request $request, array $validated, ?Task $existingTask = null): array
     {
         $userProvidedImportance = array_key_exists('importance', $validated);
+        $resolvedTitle = (string) ($validated['title'] ?? $existingTask?->title ?? '');
+        $resolvedDescription = array_key_exists('description', $validated)
+            ? (string) ($validated['description'] ?? '')
+            : (string) ($existingTask?->description ?? '');
+        $importanceTextUnchanged = $existingTask !== null
+            && trim($resolvedTitle) === trim((string) $existingTask->title)
+            && trim($resolvedDescription) === trim((string) ($existingTask->description ?? ''));
+        $reusableImportanceSource = in_array($existingTask?->importance_source, ['ai', 'heuristic', 'default'], true);
+        $reuseExistingSuggestion = ! $userProvidedImportance
+            && $importanceTextUnchanged
+            && $reusableImportanceSource
+            && $existingTask?->importance >= 1
+            && $existingTask?->importance <= 10;
         $scoringInput = array_merge([
             'title' => $existingTask?->title ?? '',
             'description' => $existingTask?->description,
@@ -325,7 +375,7 @@ class TaskController extends Controller
             $request->user(),
             $scoringInput,
             $existingTask,
-            allowAi: ! $userProvidedImportance && $existingTask?->importance_source !== 'user'
+            allowAi: ! $userProvidedImportance && $existingTask?->importance_source !== 'user' && ! $reuseExistingSuggestion
         );
 
         if ($userProvidedImportance) {
@@ -339,6 +389,9 @@ class TaskController extends Controller
             }
             $validated['importance'] = $existingTask->importance;
             $validated['importance_source'] = 'user';
+        } elseif ($reuseExistingSuggestion) {
+            $validated['importance'] = $existingTask->importance;
+            $validated['importance_source'] = $existingTask->importance_source;
         } else {
             $validated['importance'] = $factors['importance'];
             $validated['importance_source'] = $factors['importance_analysis']['source'] ?? 'heuristic';
@@ -406,7 +459,7 @@ class TaskController extends Controller
         ]);
     }
 
-    private function formatTask(Task $task, bool $withBreakdown = false, ?string $timezone = null): array
+    private function formatTask(Task $task, bool $withBreakdown = false, ?string $timezone = null, ?User $user = null): array
     {
         $data = [
             'id' => $task->id,
@@ -416,6 +469,15 @@ class TaskController extends Controller
             'notes' => $task->notes,
             'estimated_time_minutes' => $task->estimated_time_minutes,
             'location' => $task->location,
+            'weather_sensitivity' => $task->weather_sensitivity ?? 'unknown',
+            'weather_sensitivity_source' => $task->weather_sensitivity_source ?? 'deterministic',
+            'weather_sensitivity_explanation' => $this->weatherSensitivityClassifier->explanation(
+                $task->weather_sensitivity ?? 'unknown',
+                $task->weather_sensitivity_source ?? 'deterministic',
+                $task->title,
+                $task->description,
+                $task->category
+            ),
             'latitude' => $task->latitude,
             'longitude' => $task->longitude,
             'weather_condition' => $task->weather_condition,
@@ -450,6 +512,11 @@ class TaskController extends Controller
         if ($withBreakdown) {
             $data['breakdown'] = $task->breakdown;
             $data['explanation'] = $this->explanationService->forTask($data);
+        }
+
+        if ($user) {
+            $weatherData = $this->taskWeatherAssessmentService->assessMany([$task->toArray()], $user)[$task->id] ?? [];
+            $data = array_merge($data, $weatherData);
         }
 
         return $data;

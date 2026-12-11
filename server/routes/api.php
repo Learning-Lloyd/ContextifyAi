@@ -20,6 +20,7 @@ use App\Http\Controllers\Api\AdminFeedbackController;
 use App\Http\Controllers\Api\FeedbackController;
 use App\Http\Controllers\Api\ImportanceAnalysisController;
 use App\Http\Controllers\Api\TaskController;
+use App\Http\Controllers\Api\BulkTaskController;
 use App\Http\Controllers\Api\TaskDescriptionController;
 use App\Http\Controllers\Api\TaskBreakdownController;
 use App\Http\Controllers\Api\TaskScoringController;
@@ -62,6 +63,8 @@ Route::middleware(['auth:sanctum', EnsureEmailVerificationComplete::class])->gro
     Route::get('/weather/current', [WeatherController::class, 'current']);
 
     Route::get('/tasks', [TaskController::class, 'index']);
+    Route::post('/tasks/bulk/preview', [BulkTaskController::class, 'preview'])->middleware('throttle:30,1');
+    Route::post('/tasks/bulk', [BulkTaskController::class, 'store'])->middleware('throttle:30,1');
     Route::post('/tasks', [TaskController::class, 'store'])->middleware('throttle:ai');
     Route::post('/tasks/analyze-importance', [ImportanceAnalysisController::class, 'analyze'])->middleware('throttle:ai');
     Route::post('/tasks/generate-description', [TaskDescriptionController::class, 'generate'])->middleware('throttle:ai');

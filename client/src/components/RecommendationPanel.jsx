@@ -1,4 +1,5 @@
 import { FiCheckCircle } from 'react-icons/fi';
+import WeatherFeasibilityNotice from './WeatherFeasibilityNotice';
 
 export default function RecommendationPanel({ recommendation }) {
   if (!recommendation) return null;
@@ -34,6 +35,12 @@ export default function RecommendationPanel({ recommendation }) {
         <div className="p-3.5 rounded-xl bg-zinc-500/[0.04] border border-[#111111]/20 text-xs text-[var(--app-text-secondary)] leading-relaxed">
           <strong className="text-[var(--app-text)] block mb-0.5">Why?</strong>
           {recommendation.reason}
+        </div>
+      )}
+      {recommendation.weather_advisory && (
+        <div className="space-y-2" aria-label="Weather-aware recommendation">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">Feasibility advisory · priority order unchanged</p>
+          <WeatherFeasibilityNotice assessment={recommendation.weather_advisory} />
         </div>
       )}
     </div>

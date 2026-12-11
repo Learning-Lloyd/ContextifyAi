@@ -79,7 +79,7 @@ class AiClientReliabilityTest extends TestCase
         $this->assertSame('rate_limit', $failure['category']);
         $this->assertSame(429, $failure['status']);
         $this->assertSame('0', $failure['retry_after']);
-        $this->assertStringContainsString('Provider is busy', $failure['body']);
+        $this->assertArrayNotHasKey('body', $failure);
         Http::assertSentCount(3);
     }
 
@@ -200,6 +200,21 @@ class AiClientReliabilityTest extends TestCase
         $client = app(AiClient::class);
         $this->assertNull($client->chatJson('system', 'user'));
         $this->assertSame('malformed_response', $client->lastFailure()['category']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_chat_json_rejects_prose_wrapped_json_instead_of_guessing_the_response(): void
+    {
+        Http::fake([
+            'https://gemini.test/*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => 'Here is the result: {"description":"Review the notes."}']]]]],
+            ]),
+        ]);
+
+        $client = app(AiClient::class);
+        $this->assertNull($client->chatJson('system', 'user'));
+        $this->assertSame('malformed_response', $client->lastFailure()['category']);
+        $this->assertArrayNotHasKey('body', $client->lastFailure());
         Http::assertSentCount(1);
     }
 

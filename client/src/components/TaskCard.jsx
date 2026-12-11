@@ -2,6 +2,7 @@ import { FiArchive, FiArrowUpRight, FiCheckCircle, FiCopy, FiEdit2, FiRotateCcw,
 import PriorityBadge from './PriorityBadge';
 import { getCountdownLabel } from '../utils/taskUtils';
 import { formatMinutesAsHours } from '../utils/duration';
+import WeatherFeasibilityNotice from './WeatherFeasibilityNotice';
 
 function prettyDate(value, time) {
   if (!value) return 'No deadline';
@@ -28,6 +29,7 @@ export default function TaskCard({ task, onOpen, onToggle, onDelete, onEdit, onA
           </span>
         </div>
         {task.description && <p className="task-row-description line-clamp-2">{task.description}</p>}
+        {['clear', 'caution', 'potentially_impractical', 'unknown'].includes(task.weather_feasibility?.status) && <WeatherFeasibilityNotice assessment={task.weather_feasibility} compact />}
       </td>
       <td>
         <span className={`task-status-tag ${completed ? 'is-complete' : overdue ? 'is-overdue' : 'is-pending'}`}>

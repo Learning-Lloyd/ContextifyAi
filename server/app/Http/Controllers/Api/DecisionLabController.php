@@ -8,6 +8,7 @@ use App\Models\DecisionComparison;
 use App\Models\Task;
 use App\Services\AuditLogService;
 use App\Services\DecisionService;
+use App\Services\TaskWeatherAssessmentService;
 use App\Services\WeatherService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,7 +18,8 @@ class DecisionLabController extends Controller
     public function __construct(
         private readonly DecisionService $decisionService,
         private readonly AuditLogService $auditLogService,
-        private readonly WeatherService $weatherService
+        private readonly WeatherService $weatherService,
+        private readonly TaskWeatherAssessmentService $taskWeatherAssessmentService
     ) {
     }
 
@@ -148,6 +150,8 @@ class DecisionLabController extends Controller
 
             return $scenario;
         })->all();
+
+        $scenarios = $this->taskWeatherAssessmentService->prepareMany($scenarios, $request->user());
 
         return response()->json([
             'analysis' => $this->decisionService->simulateWhatIf($scenarios, $this->resolveUserWeatherContext($request)),
@@ -419,6 +423,8 @@ class DecisionLabController extends Controller
             'title' => $task->title,
             'description' => $task->description,
             'location' => $task->location,
+            'weather_sensitivity' => $task->weather_sensitivity ?? 'unknown',
+            'weather_sensitivity_source' => $task->weather_sensitivity_source ?? 'deterministic',
             'latitude' => $task->latitude,
             'longitude' => $task->longitude,
             'weather_condition' => $task->weather_condition,
@@ -427,10 +433,14 @@ class DecisionLabController extends Controller
             'weather_last_updated' => $task->weather_last_updated?->toIso8601String(),
             'due_date' => $task->due_date?->format('Y-m-d'),
             'due_time' => $task->due_time,
+            'scheduled_start_date' => $task->scheduled_start_date?->format('Y-m-d'),
+            'scheduled_start_time' => $task->scheduled_start_time,
             'category' => $task->category,
             'estimated_time_minutes' => $task->estimated_time_minutes,
             'importance' => $task->importance,
+            'importance_source' => $task->importance_source ?? 'legacy',
             'urgency' => $task->urgency,
+            'urgency_manual' => (bool) $task->urgency_manual,
             'time_availability' => $task->time_availability,
             'current_workload' => $task->current_workload,
             'priority_score' => $task->priority_score,
@@ -480,40 +490,7 @@ class DecisionLabController extends Controller
 
     private function attachScheduledForecasts(array $tasks, Request $request): array
     {
-        $user = $request->user();
-
-        return array_map(function (array $task) use ($user) {
-            $latitude = $task['latitude'] ?? $user->city_latitude;
-            $longitude = $task['longitude'] ?? $user->city_longitude;
-            if (empty($task['due_date']) || $latitude === null || $longitude === null) {
-                return $task;
-            }
-
-            $forecast = $this->weatherService->getForecast((float) $latitude, (float) $longitude);
-            $dayForecast = collect($forecast)->first(fn (array $day) => ($day['date'] ?? null) === $task['due_date']);
-            if (! $dayForecast) {
-                return $task;
-            }
-
-            $hourForecast = null;
-            if (! empty($task['due_time'])) {
-                $dueTime = substr((string) $task['due_time'], 0, 5);
-                $hourForecast = collect($dayForecast['hourly'] ?? [])->sortBy(function (array $hour) use ($dueTime) {
-                    return abs(strtotime($hour['time'] ?? '00:00') - strtotime($dueTime));
-                })->first();
-            }
-
-            $task['scheduled_weather'] = [
-                'date' => $dayForecast['date'],
-                'time' => $hourForecast['time'] ?? null,
-                'location' => $task['location'] ?? $user->city,
-                'weather_condition' => $hourForecast['weather_condition'] ?? $dayForecast['weather_condition'] ?? null,
-                'rain_probability' => $hourForecast['rain_probability'] ?? $dayForecast['rain_probability'] ?? null,
-                'forecast_updated_at' => $dayForecast['forecast_updated_at'] ?? null,
-            ];
-
-            return $task;
-        }, $tasks);
+        return $this->taskWeatherAssessmentService->prepareMany($tasks, $request->user());
     }
 
     private function clientTimezone(Request $request): ?string

@@ -7,6 +7,7 @@ import TaskDetailPanel from '../components/TaskDetailPanel';
 import PriorityBadge from '../components/PriorityBadge';
 import PriorityGuide from '../components/PriorityGuide';
 import TaskForm from '../components/TaskForm';
+import QuickAddTasksModal from '../components/QuickAddTasksModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState from '../components/EmptyState';
 import LoadingSkeleton from '../components/LoadingSkeleton';
@@ -15,6 +16,8 @@ import { taskService } from '../services/taskService';
 import { getCountdownLabel } from '../utils/taskUtils';
 import { minutesToHours } from '../utils/duration';
 import { buildTimelineWeek } from '../utils/taskTimeline';
+import { useAuth } from '../context/AuthContext';
+import { taskSaveErrorMessage } from '../utils/taskSaveError';
 
 export default function Tasks() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -24,6 +27,8 @@ export default function Tasks() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [formLoading, setFormLoading] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddLoading, setQuickAddLoading] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState({ isOpen: false, taskId: null });
   const [selectedTask, setSelectedTask] = useState(null);
   const [viewMode, setViewMode] = useState('table');
@@ -47,6 +52,7 @@ export default function Tasks() {
     archived: false,
   });
   const { showToast } = useToast();
+  const { user } = useAuth();
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {
@@ -96,10 +102,22 @@ export default function Tasks() {
       await fetchTasks();
       return created;
     } catch (error) {
-      showToast('Failed to create task', 'error');
+      showToast(taskSaveErrorMessage(error), 'error');
       throw error;
     } finally {
       setFormLoading(false);
+    }
+  };
+
+  const handleBulkCreate = async (payload) => {
+    setQuickAddLoading(true);
+    try {
+      const result = await taskService.createMany(payload);
+      showToast(`${result.count} tasks saved successfully`, 'success');
+      await fetchTasks();
+      return result;
+    } finally {
+      setQuickAddLoading(false);
     }
   };
 
@@ -241,6 +259,7 @@ export default function Tasks() {
                 aria-label="Search tasks"
               />
             </div>
+            <button type="button" className="btn btn-secondary task-add-button" onClick={() => setQuickAddOpen(true)}><FiPlus size={16} /> Quick Add Multiple</button>
             <button
               type="button"
               onClick={() => {
@@ -446,6 +465,15 @@ export default function Tasks() {
         onSubmit={editingTask ? handleUpdate : handleCreate}
         task={editingTask}
         loading={formLoading}
+      />
+
+      <QuickAddTasksModal
+        isOpen={quickAddOpen}
+        onClose={() => setQuickAddOpen(false)}
+        onSubmit={handleBulkCreate}
+        user={user}
+        categories={categories}
+        loading={quickAddLoading}
       />
 
       <TaskDetailPanel

@@ -33,6 +33,16 @@ export const taskService = {
     return response.data;
   },
 
+  async createMany(data) {
+    const response = await api.post('/tasks/bulk', data);
+    return response.data;
+  },
+
+  async previewMany(data) {
+    const response = await api.post('/tasks/bulk/preview', data);
+    return response.data;
+  },
+
   async update(id, data) {
     const response = await api.put(`/tasks/${id}`, data);
     return response.data;

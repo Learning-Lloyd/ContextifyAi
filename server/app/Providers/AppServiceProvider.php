@@ -5,9 +5,14 @@ namespace App\Providers;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Foundation\Events\DiagnosingHealth;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use App\Support\ProductionDatabaseConfiguration;
+use App\Support\ProductionDatabaseReadinessCheck;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -24,6 +29,19 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if ($this->app->environment('production') && ! $this->isNonDatabaseMaintenanceCommand()) {
+            ProductionDatabaseConfiguration::assertValid(
+                (string) config('app.env'),
+                config('database.default'),
+                (array) config('database.connections.mysql', []),
+                (array) config('database.production_guard.mysql', []),
+            );
+        }
+
+        Event::listen(DiagnosingHealth::class, static function (): void {
+            app(ProductionDatabaseReadinessCheck::class)->check();
+        });
+
         RateLimiter::for('ai', function (Request $request): array {
             $limitedResponse = static fn (Request $request, array $headers) => response()->json([
                 'message' => 'AI requests are temporarily limited. Please wait a minute and try again.',
@@ -58,5 +76,23 @@ class AppServiceProvider extends ServiceProvider
 
             return rtrim(config('app.frontend_url'), '/') . '/reset-password?' . $query;
         });
+    }
+
+    private function isNonDatabaseMaintenanceCommand(): bool
+    {
+        if (! $this->app->runningInConsole()) {
+            return false;
+        }
+
+        $command = $_SERVER['argv'][1] ?? null;
+
+        if (in_array($command, ['package:discover', 'config:clear'], true)) {
+            return true;
+        }
+
+        // config:cache boots once from the current cache and once from fresh
+        // environment values. Validate the fresh configuration, but allow the
+        // command to clear a stale cached configuration first.
+        return $command === 'config:cache' && $this->app->configurationIsCached();
     }
 }

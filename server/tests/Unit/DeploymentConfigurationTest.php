@@ -10,6 +10,12 @@ use Tests\TestCase;
 
 class DeploymentConfigurationTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        TrustProxies::flushState();
+    }
+
     #[DataProvider('databaseUrlAndProxyConfigurationProvider')]
     public function test_deployment_database_url_and_proxy_environment_configuration(
         string $dbUrl,
@@ -52,10 +58,14 @@ PHP;
 
     public function test_trusted_proxy_configuration_recognizes_forwarded_https(): void
     {
-        config(['trustedproxy.proxies' => '*']);
+        config([
+            'trustedproxy.proxies' => ['10.20.30.40'],
+            'trustedproxy.headers' => Request::HEADER_X_FORWARDED_PROTO | Request::HEADER_X_FORWARDED_HOST,
+        ]);
         $request = Request::create('http://contextify.test/', 'GET', server: [
             'REMOTE_ADDR' => '10.20.30.40',
             'HTTP_X_FORWARDED_PROTO' => 'https',
+            'HTTP_X_FORWARDED_HOST' => 'contextify.example.test',
         ]);
         $response = app(TrustProxies::class)->handle(
             $request,
@@ -63,6 +73,71 @@ PHP;
         );
 
         $this->assertTrue($response->getData(true)['secure']);
+        $this->assertSame('contextify.example.test', $request->getHost());
+    }
+
+    public function test_untrusted_forwarded_https_and_host_headers_are_ignored(): void
+    {
+        config([
+            'trustedproxy.proxies' => ['10.20.30.40'],
+            'trustedproxy.headers' => Request::HEADER_X_FORWARDED_PROTO | Request::HEADER_X_FORWARDED_HOST,
+        ]);
+        $request = Request::create('http://contextify.test/', 'GET', server: [
+            'REMOTE_ADDR' => '203.0.113.25',
+            'HTTP_X_FORWARDED_PROTO' => 'https',
+            'HTTP_X_FORWARDED_HOST' => 'spoofed.example.test',
+        ]);
+
+        app(TrustProxies::class)->handle(
+            $request,
+            fn (Request $request) => response()->json([
+                'secure' => $request->isSecure(),
+                'host' => $request->getHost(),
+            ]),
+        );
+
+        $this->assertFalse($request->isSecure());
+        $this->assertSame('contextify.test', $request->getHost());
+    }
+
+    public function test_local_requests_do_not_trust_forwarded_https_without_proxy_configuration(): void
+    {
+        config([
+            'app.env' => 'local',
+            'trustedproxy.proxies' => null,
+            'trustedproxy.headers' => Request::HEADER_X_FORWARDED_PROTO,
+        ]);
+        $request = Request::create('http://localhost/', 'GET', server: [
+            'REMOTE_ADDR' => '127.0.0.1',
+            'HTTP_X_FORWARDED_PROTO' => 'https',
+        ]);
+
+        app(TrustProxies::class)->handle(
+            $request,
+            fn (Request $request) => response()->json(['secure' => $request->isSecure()]),
+        );
+
+        $this->assertFalse($request->isSecure());
+    }
+
+    public function test_production_configuration_trusts_only_the_configured_proxy(): void
+    {
+        config([
+            'app.env' => 'production',
+            'trustedproxy.proxies' => ['10.20.30.40'],
+            'trustedproxy.headers' => Request::HEADER_X_FORWARDED_PROTO,
+        ]);
+        $request = Request::create('http://contextify.test/', 'GET', server: [
+            'REMOTE_ADDR' => '10.20.30.40',
+            'HTTP_X_FORWARDED_PROTO' => 'https',
+        ]);
+
+        app(TrustProxies::class)->handle(
+            $request,
+            fn (Request $request) => response()->json(['secure' => $request->isSecure()]),
+        );
+
+        $this->assertTrue($request->isSecure());
     }
 
     public static function databaseUrlAndProxyConfigurationProvider(): array

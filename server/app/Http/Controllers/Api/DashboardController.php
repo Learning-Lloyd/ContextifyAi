@@ -7,13 +7,17 @@ use App\Models\DecisionComparison;
 use App\Models\Task;
 use App\Services\DeadlineUrgencyService;
 use App\Services\TaskAnalysisStatusService;
+use App\Services\TaskWeatherAssessmentService;
 use App\Services\WeatherService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    public function __construct(private readonly WeatherService $weatherService)
+    public function __construct(
+        private readonly WeatherService $weatherService,
+        private readonly TaskWeatherAssessmentService $taskWeatherAssessmentService
+    )
     {
     }
 
@@ -27,6 +31,14 @@ class DashboardController extends Controller
             ->orderByRaw("COALESCE(due_time, '23:59:59')")
             ->orderBy('id')
             ->get();
+        $weatherAssessmentById = $this->taskWeatherAssessmentService->assessMany(
+            $tasks->map(fn (Task $task) => $task->toArray())->all(),
+            $user
+        );
+        $formatForDashboard = fn (Task $task) => array_merge(
+            $this->formatTask($task),
+            $weatherAssessmentById[$task->id] ?? []
+        );
         $pendingRankById = $tasks->where('status', 'pending')->values()
             ->mapWithKeys(fn (Task $task, int $index) => [$task->id => $index + 1])
             ->all();
@@ -52,7 +64,7 @@ class DashboardController extends Controller
 
         foreach ($tasks as $task) {
             $group = DeadlineUrgencyService::deadlineGroup($task->due_date?->format('Y-m-d'), $timezone, $task->due_time);
-            $formatted = $this->formatTask($task);
+            $formatted = $formatForDashboard($task);
             $formatted['rank'] = $pendingRankById[$task->id] ?? null;
             $formatted['analyzed'] = $analysisStatus[$task->id] ?? false;
             $formatted['analysis_explanation'] = $analysisDetails[$task->id]['explanation'] ?? null;
@@ -71,8 +83,8 @@ class DashboardController extends Controller
             ->filter(fn (Task $task) => $task->due_date)
             ->sortBy('due_date')
             ->take(5)
-            ->map(function (Task $task) use ($analysisStatus, $analysisDetails, $pendingRankById) {
-                $formatted = $this->formatTask($task);
+            ->map(function (Task $task) use ($analysisStatus, $analysisDetails, $pendingRankById, $formatForDashboard) {
+                $formatted = $formatForDashboard($task);
                 $formatted['rank'] = $pendingRankById[$task->id] ?? null;
                 $formatted['analyzed'] = $analysisStatus[$task->id] ?? false;
                 $formatted['analysis_explanation'] = $analysisDetails[$task->id]['explanation'] ?? null;
@@ -84,8 +96,8 @@ class DashboardController extends Controller
         $highestPriorityTasks = $tasks
             ->where('status', 'pending')
             ->take(5)
-            ->map(function (Task $task) use ($analysisStatus, $analysisDetails, $pendingRankById) {
-                $formatted = $this->formatTask($task);
+            ->map(function (Task $task) use ($analysisStatus, $analysisDetails, $pendingRankById, $formatForDashboard) {
+                $formatted = $formatForDashboard($task);
                 $formatted['rank'] = $pendingRankById[$task->id] ?? null;
                 $formatted['analyzed'] = $analysisStatus[$task->id] ?? false;
                 $formatted['analysis_explanation'] = $analysisDetails[$task->id]['explanation'] ?? null;
@@ -132,8 +144,8 @@ class DashboardController extends Controller
                 return ['id' => $event->id, 'label' => $label, 'created_at' => $event->created_at];
             });
 
-        $allTasks = $tasks->map(function (Task $task) use ($analysisStatus, $analysisDetails, $pendingRankById) {
-            $formatted = $this->formatTask($task);
+        $allTasks = $tasks->map(function (Task $task) use ($analysisStatus, $analysisDetails, $pendingRankById, $formatForDashboard) {
+            $formatted = $formatForDashboard($task);
             $formatted['rank'] = $pendingRankById[$task->id] ?? null;
             $formatted['analyzed'] = $analysisStatus[$task->id] ?? false;
             $formatted['analysis_explanation'] = $analysisDetails[$task->id]['explanation'] ?? null;
@@ -164,14 +176,10 @@ class DashboardController extends Controller
                 'weather' => $weather,
             ],
             'grouped_tasks' => $grouped,
-            'highest_priority_task' => $highestPriorityTask ? [
-                'id' => $highestPriorityTask->id,
-                'title' => $highestPriorityTask->title,
-                'status' => $highestPriorityTask->status,
-                'priority_score' => $highestPriorityTask->priority_score,
-                'priority_level' => $highestPriorityTask->priority_level,
-                'rank' => $pendingRankById[$highestPriorityTask->id] ?? null,
-            ] : null,
+            'highest_priority_task' => $highestPriorityTask ? array_merge(
+                $formatForDashboard($highestPriorityTask),
+                ['rank' => $pendingRankById[$highestPriorityTask->id] ?? null]
+            ) : null,
             'tasks' => $allTasks,
         ]);
     }

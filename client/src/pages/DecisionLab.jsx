@@ -405,7 +405,6 @@ export default function DecisionLab() {
                         <RankedTaskCard
                           key={task.id || task.title}
                           task={task}
-                          confidence={task.rank === 1 ? analysis.confidence : task.rank_confidence}
                         />
                       ))}
                     </div>
@@ -415,7 +414,7 @@ export default function DecisionLab() {
                 <details className="card p-3 decision-extra-context">
                   <summary className="cursor-pointer text-sm font-semibold text-[var(--app-text)]">Additional analysis context</summary>
                   <div className="mt-3 space-y-4">
-                <DecisionSummaryCard summary={analysis.summary} confidence={analysis.confidence} />
+                <DecisionSummaryCard summary={analysis.summary} />
 
                 {analysis.ai_explanation && (
                   <AiExplanationPanel

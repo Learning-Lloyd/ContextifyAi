@@ -179,7 +179,12 @@ class TaskBreakdownTest extends TestCase
             '*' => Http::response([
                 'candidates' => [[
                     'content' => ['parts' => [['text' => json_encode([
-                        'subtasks' => [['title' => 'Review the outline', 'description' => 'Read the notes.']],
+                        'subtasks' => [
+                            ['title' => 'Review the outline', 'description' => 'Read the notes.'],
+                            ['title' => 'Gather supporting material', 'description' => 'Collect the relevant references.'],
+                            ['title' => 'Draft the first section', 'description' => 'Write a short first draft.'],
+                            'malformed row',
+                        ],
                     ])]]],
                 ]],
             ], 200),
@@ -195,6 +200,32 @@ class TaskBreakdownTest extends TestCase
         $this->postJson('/api/tasks/breakdown', ['task_id' => $parent->id])
             ->assertStatus(429)
             ->assertJsonPath('message', 'AI requests are temporarily limited. Please wait a minute and try again.');
+
+        Http::assertSentCount(1);
+    }
+
+    public function test_malformed_or_incomplete_ai_breakdown_is_rejected_safely(): void
+    {
+        config([
+            'ai.enabled' => true,
+            'ai.provider' => 'gemini',
+            'ai.api_key' => 'test-only-key',
+            'ai.base_url' => 'https://gemini.test/v1beta',
+            'ai.model' => 'test-model',
+            'ai.retry_attempts' => 1,
+        ]);
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => '{"subtasks":[{"title":"Only one step"}]}']]]]],
+            ]),
+        ]);
+        $user = User::factory()->create();
+        $parent = $this->makeParentTask($user);
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/tasks/breakdown', ['task_id' => $parent->id])
+            ->assertStatus(503)
+            ->assertJsonPath('message', 'Google Gemini returned an unreadable response. Please try again shortly.');
 
         Http::assertSentCount(1);
     }

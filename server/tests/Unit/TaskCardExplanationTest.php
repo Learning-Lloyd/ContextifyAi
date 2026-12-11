@@ -139,6 +139,7 @@ class TaskCardExplanationTest extends TestCase
 
         $this->assertSame('Importance and urgency contribute most.', $result['task_explanations'][12]);
         $this->assertArrayNotHasKey(999, $result['task_explanations']);
+        $this->assertCount(0, $result['productivity_tips']);
         Http::assertSent(function ($request) {
             $prompt = $request['contents'][0]['parts'][0]['text'] ?? '';
             return ! str_contains($prompt, '"id": 12')
@@ -166,5 +167,48 @@ class TaskCardExplanationTest extends TestCase
         $this->assertStringContainsString('deadline is', $result['summary']);
         $this->assertStringNotContainsString('8.4', $result['summary']);
         $this->assertStringNotContainsString('points', $result['top_task_explanation']);
+    }
+
+    public function test_ai_explanation_discards_invalid_fields_and_bounds_returned_text(): void
+    {
+        config([
+            'ai.enabled' => true,
+            'ai.api_key' => 'test-key',
+            'ai.provider' => 'gemini',
+            'ai.base_url' => 'https://gemini.test/v1beta',
+            'ai.model' => 'test-model',
+            'ai.timeout' => 2,
+        ]);
+        Http::fake([
+            'gemini.test/*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode([
+                    'summary' => str_repeat('A', 900),
+                    'top_task_explanation' => ['unexpected' => 'array'],
+                    'task_explanations' => [
+                        ['task_ref' => 'task_1', 'explanation' => str_repeat('B', 500)],
+                        ['task_ref' => 'task_1', 'explanation' => 'Duplicate should be ignored.'],
+                        ['task_ref' => 'task_999', 'explanation' => 'Unknown task.'],
+                    ],
+                    'productivity_tips' => ['A valid tip.', ['invalid' => 'row'], str_repeat('C', 220), 'Fourth tip is capped.'],
+                    'weather_advice' => 17,
+                ])]]]]],
+            ]),
+        ]);
+
+        $result = (new AiExplanationService(new AiClient()))->explainRanking([[
+            'id' => 42,
+            'rank' => 1,
+            'title' => 'Prepare for exam',
+            'priority_score' => 8,
+            'breakdown' => [],
+        ]]);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame(600, mb_strlen($result['summary']));
+        $this->assertNull($result['top_task_explanation']);
+        $this->assertSame(400, mb_strlen($result['task_explanations'][42]));
+        $this->assertCount(2, $result['productivity_tips']);
+        $this->assertSame(180, mb_strlen($result['productivity_tips'][1]));
+        $this->assertNull($result['weather_advice']);
     }
 }

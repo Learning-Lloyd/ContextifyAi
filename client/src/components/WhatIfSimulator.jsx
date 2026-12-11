@@ -13,7 +13,6 @@ import {
   FiZap,
 } from 'react-icons/fi';
 import ConfirmDialog from './ConfirmDialog';
-import DecisionConfidenceBadge from './DecisionConfidenceBadge';
 import EmptyState from './EmptyState';
 import FactorBar from './FactorBar';
 import PriorityBadge from './PriorityBadge';
@@ -799,7 +798,6 @@ export default function WhatIfSimulator({ tasks = [], onTasksUpdated }) {
               <h3 className="text-base font-bold text-[var(--app-text)]">
                 Engine Simulation Results
               </h3>
-              <DecisionConfidenceBadge confidence={simulation.confidence} showGap />
             </div>
             <p className="text-xs text-[var(--app-text-muted)]">
               Tasks reordered purely by deterministic scoring logic

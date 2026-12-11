@@ -12,6 +12,7 @@ class Task extends Model
 {
     protected $attributes = [
         'status' => 'pending',
+        'weather_sensitivity' => 'unknown',
     ];
 
     protected $fillable = [
@@ -22,6 +23,8 @@ class Task extends Model
         'notes',
         'estimated_time_minutes',
         'location',
+        'weather_sensitivity',
+        'weather_sensitivity_source',
         'latitude',
         'longitude',
         'weather_condition',

@@ -12,6 +12,7 @@ import Layout from '../components/Layout';
 import PriorityBadge from '../components/PriorityBadge';
 import TaskForm from '../components/TaskForm';
 import TaskBreakdownPanel from '../components/TaskBreakdownPanel';
+import WeatherFeasibilityNotice from '../components/WeatherFeasibilityNotice';
 import { taskService } from '../services/taskService';
 import { getCountdownLabel, weatherIcon } from '../utils/taskUtils';
 import { formatMinutesAsHours } from '../utils/duration';
@@ -115,13 +116,14 @@ export default function TaskDetail() {
               </div>
             </div>
             <span className="text-[10px] text-[var(--app-text-muted)] italic">
-              Weather advisory
+              Current local weather snapshot
             </span>
           </div>
         )}
 
         {/* Main Task Card */}
         <div className="card p-7 space-y-6 shadow-sm">
+          <WeatherFeasibilityNotice assessment={task.weather_feasibility} />
           {/* Task details */}
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-2 flex-1 min-w-0">
@@ -152,7 +154,7 @@ export default function TaskDetail() {
                 {task.title}
               </h1>
               <p className="text-xs text-[var(--app-text-muted)]">
-                Importance: {task.importance}/10 · {({ user: 'set by you', ai: 'AI suggestion', heuristic: 'keyword suggestion', legacy: 'source unknown (older task)' }[task.importance_source] || 'suggested value')}
+                Importance: {task.importance}/10 · {({ user: 'set by you', ai: 'Gemini suggestion', heuristic: 'task-wording suggestion', legacy: 'source unknown (older task)' }[task.importance_source] || 'suggested value')}
               </p>
 
               {task.description && (

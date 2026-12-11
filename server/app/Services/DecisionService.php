@@ -6,7 +6,8 @@ class DecisionService
 {
     public function __construct(
         private readonly ExplanationService $explanationService,
-        private readonly AiExplanationService $aiExplanationService
+        private readonly AiExplanationService $aiExplanationService,
+        private readonly WeatherFeasibilityService $weatherFeasibilityService
     ) {
     }
 
@@ -94,6 +95,7 @@ class DecisionService
                 $normalized['breakdown'] = $breakdown;
                 $normalized['id'] = $task['id'] ?? null;
                 $normalized['status'] = $task['status'] ?? null;
+                $normalized['weather_feasibility'] = $this->weatherFeasibilityService->assess($normalized);
 
                 return $normalized;
             })
@@ -193,6 +195,49 @@ class DecisionService
         }
         unset($task);
 
+        foreach ($ranked as $index => &$task) {
+            if (! in_array(($task['weather_feasibility']['status'] ?? null), ['caution', 'potentially_impractical'], true)) {
+                continue;
+            }
+
+            $alternative = collect($ranked)->first(fn (array $candidate, int $candidateIndex) =>
+                $candidateIndex !== $index
+                && in_array($candidate['weather_feasibility']['status'] ?? null, ['clear', 'not_affected'], true)
+            );
+            if ($alternative) {
+                $task['weather_feasibility']['alternative'] = [
+                    'task_id' => $alternative['id'],
+                    'title' => $alternative['title'],
+                    'reason' => 'This is the highest-ranked selected task with a clear or weather-unaffected forecast.',
+                ];
+            } else {
+                $task['weather_feasibility']['alternative'] = null;
+                $task['weather_feasibility']['alternative_message'] = 'No other selected unfinished task has a clear or weather-unaffected forecast.';
+            }
+        }
+        unset($task);
+
+        $weatherConcern = collect($ranked)->first(fn (array $task) => in_array(
+            $task['weather_feasibility']['status'] ?? null,
+            ['caution', 'potentially_impractical'],
+            true
+        ));
+        if ($weatherConcern) {
+            $recommendation['weather_advisory'] = [
+                'task_id' => $weatherConcern['id'] ?? null,
+                'title' => $weatherConcern['title'],
+                'status' => $weatherConcern['weather_feasibility']['status'],
+                'message' => $weatherConcern['weather_feasibility']['message'],
+                'sensitivity' => $weatherConcern['weather_feasibility']['sensitivity'] ?? 'unknown',
+                'requires_travel' => $weatherConcern['weather_feasibility']['requires_travel'] ?? false,
+                'forecast' => $weatherConcern['weather_feasibility']['forecast'] ?? null,
+                'alternative' => $weatherConcern['weather_feasibility']['alternative'] ?? null,
+                'alternative_message' => $weatherConcern['weather_feasibility']['alternative_message'] ?? null,
+                'priority_score' => $weatherConcern['priority_score'],
+                'rank' => $weatherConcern['rank'],
+            ];
+        }
+
         return [
             'ranked_tasks' => $ranked,
             'conflicts' => $conflicts,
@@ -277,10 +322,21 @@ class DecisionService
             'rain_probability' => $task['rain_probability'] ?? null,
             'weather_last_updated' => $task['weather_last_updated'] ?? null,
             'scheduled_weather' => $task['scheduled_weather'] ?? null,
+            'weather_sensitivity' => $task['weather_sensitivity'] ?? 'unknown',
+            'weather_sensitivity_source' => $task['weather_sensitivity_source'] ?? 'deterministic',
+            'weather_sensitivity_explanation' => $task['weather_sensitivity_explanation'] ?? null,
+            'requires_travel' => (bool) ($task['requires_travel'] ?? false),
+            'weather_activity_date' => $task['weather_activity_date'] ?? $task['scheduled_start_date'] ?? null,
+            'weather_activity_time' => $task['weather_activity_time'] ?? $task['scheduled_start_time'] ?? null,
+            'weather_assessment_unavailable_reason' => $task['weather_assessment_unavailable_reason'] ?? null,
+            'scheduled_start_date' => $task['scheduled_start_date'] ?? null,
+            'scheduled_start_time' => $task['scheduled_start_time'] ?? null,
             'due_date' => ! empty($task['due_date']) ? (string) $task['due_date'] : null,
             'due_time' => $task['due_time'] ?? null,
             'importance' => max(1, min(10, (int) ($task['importance'] ?? 1))),
+            'importance_source' => $task['importance_source'] ?? 'legacy',
             'urgency' => max(1, min(10, (int) ($task['urgency'] ?? 1))),
+            'urgency_manual' => (bool) ($task['urgency_manual'] ?? false),
             'time_availability' => max(1, min(10, (int) ($task['time_availability'] ?? 1))),
             'current_workload' => max(1, min(10, (int) ($task['current_workload'] ?? 1))),
         ];

@@ -3,14 +3,14 @@ import PriorityBadge from './PriorityBadge';
 import FactorBar from './FactorBar';
 import WhyNotPanel from './WhyNotPanel';
 import { weatherIcon } from '../utils/taskUtils';
-import DecisionConfidenceBadge from './DecisionConfidenceBadge';
+import WeatherFeasibilityNotice from './WeatherFeasibilityNotice';
 
 function ordinal(value) {
   if (value % 100 >= 11 && value % 100 <= 13) return `${value}th`;
   return `${value}${({ 1: 'st', 2: 'nd', 3: 'rd' })[value % 10] || 'th'}`;
 }
 
-export default function RankedTaskCard({ task, confidence }) {
+export default function RankedTaskCard({ task }) {
   const factors = task.factor_breakdown?.factors || [];
 
   return (
@@ -23,11 +23,11 @@ export default function RankedTaskCard({ task, confidence }) {
         </div>
         <div className="ranked-result-meta">
           <span>{ordinal(task.rank)} priority</span>
-          {confidence && <DecisionConfidenceBadge confidence={confidence} showGap={confidence.score_gap != null} />}
           {task.due_date && <span>Due {task.due_date}{task.due_time ? ` · ${task.due_time.slice(0, 5)}` : ''}</span>}
           {task.countdown && <span className={task.countdown.startsWith('Overdue') ? 'is-overdue' : ''}>{task.countdown}</span>}
           {task.location && <span>📍 {task.location}</span>}
         </div>
+        <WeatherFeasibilityNotice assessment={task.weather_feasibility} compact />
         {task.task_card_explanation && (
           <p className="ranked-result-explanation" title={task.task_card_explanation}>
             <strong>{task.explanation_source === 'ai' ? 'Gemini explanation' : 'Basic guidance'}:</strong> {task.task_card_explanation}
@@ -46,7 +46,7 @@ export default function RankedTaskCard({ task, confidence }) {
                 <div className="ranked-result-factors">
                   {factors.filter((factor) => factor.label).map((factor) => {
                     const weight = factor.key === 'importance' ? 0.4 : factor.key === 'urgency' ? 0.3 : factor.key === 'time_availability' ? 0.2 : 0.1;
-                    return <FactorBar key={factor.key} label={factor.label} factorKey={factor.key} value={factor.value} weight={weight} showFormula />;
+                    return <FactorBar key={factor.key} label={factor.label} factorKey={factor.key} value={factor.value} weight={weight} source={factor.source} showFormula />;
                   })}
                 </div>
               )}

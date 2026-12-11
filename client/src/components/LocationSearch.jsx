@@ -2,17 +2,18 @@ import { useEffect, useState } from 'react';
 import { FiMapPin, FiSearch } from 'react-icons/fi';
 import { weatherService } from '../services/weatherService';
 
-export default function LocationSearch({ value, onChange, error }) {
+export default function LocationSearch({ value, onChange, error, onQueryChange, onClear, sourceLabel }) {
   const [query, setQuery] = useState(value?.location || '');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [queryActive, setQueryActive] = useState(false);
 
   useEffect(() => {
     setQuery(value?.location || '');
   }, [value?.location]);
 
   useEffect(() => {
-    if (query.length < 2) {
+    if (!queryActive || query.length < 2) {
       setResults([]);
       return undefined;
     }
@@ -30,7 +31,7 @@ export default function LocationSearch({ value, onChange, error }) {
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, queryActive]);
 
   const handleSelect = (city) => {
     onChange({
@@ -39,7 +40,16 @@ export default function LocationSearch({ value, onChange, error }) {
       longitude: city.longitude,
     });
     setQuery(city.label);
+    setQueryActive(false);
     setResults([]);
+  };
+
+  const handleClear = () => {
+    setQuery('');
+    setQueryActive(false);
+    setResults([]);
+    if (onClear) onClear();
+    else onChange?.({ location: '', latitude: null, longitude: null });
   };
 
   return (
@@ -50,11 +60,17 @@ export default function LocationSearch({ value, onChange, error }) {
         <input
           type="text"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            const nextQuery = e.target.value;
+            setQuery(nextQuery);
+            setQueryActive(true);
+            onQueryChange?.(nextQuery);
+          }}
           placeholder="Search city..."
           className="input input-with-leading-icon"
         />
       </div>
+      {onClear && query && <button type="button" className="mt-1 text-xs text-[var(--app-text-secondary)] hover:text-[var(--app-text)]" onClick={handleClear}>No location</button>}
       {loading && <p className="text-xs text-[var(--app-text-muted)] mt-1">Searching cities...</p>}
       {results.length > 0 && (
         <div className="absolute z-20 w-full mt-1 card overflow-hidden shadow-lg">
@@ -76,6 +92,7 @@ export default function LocationSearch({ value, onChange, error }) {
           <FiMapPin size={12} /> Selected: {value.location}
         </p>
       )}
+      {value?.location && sourceLabel && <p className="text-xs text-[var(--app-text-muted)] mt-1">Source: {sourceLabel}</p>}
       {error && <p className="form-error">{error}</p>}
     </div>
   );

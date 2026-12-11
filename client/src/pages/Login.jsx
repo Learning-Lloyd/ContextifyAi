@@ -5,6 +5,7 @@ import Logo from '../components/Logo';
 import AuthDecorations from '../components/AuthDecorations';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { getAuthErrorMessage } from '../utils/authError';
 
 export default function Login() {
   const { login } = useAuth();
@@ -37,7 +38,7 @@ export default function Login() {
         });
         setErrors(mapped);
       } else {
-        setErrors({ general: err.response?.data?.message || 'Invalid credentials. Please try again.' });
+        setErrors({ general: getAuthErrorMessage(err, 'login') });
       }
     } finally {
       setLoading(false);

@@ -19,6 +19,20 @@ return [
 
     'default' => env('DB_CONNECTION', 'sqlite'),
 
+    // These booleans preserve whether production connection fields were
+    // explicitly supplied without duplicating any credentials in config.
+    'production_guard' => [
+        'mysql' => [
+            'host_explicit' => trim((string) env('DB_HOST', '')) !== '',
+            'database_explicit' => trim((string) env('DB_DATABASE', '')) !== '',
+            'username_explicit' => trim((string) env('DB_USERNAME', '')) !== '',
+            // Keep only the comparison result, not a second copy of either URL.
+            'urls_conflict' => trim((string) env('DB_URL', '')) !== ''
+                && trim((string) env('DATABASE_URL', '')) !== ''
+                && trim((string) env('DB_URL', '')) !== trim((string) env('DATABASE_URL', '')),
+        ],
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Database Connections

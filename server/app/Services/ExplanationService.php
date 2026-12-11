@@ -140,17 +140,12 @@ class ExplanationService
 
     private function taskWeatherAdvisory(array $task): ?string
     {
-        $forecast = $task['scheduled_weather'] ?? null;
-        if (! is_array($forecast) || empty($forecast['weather_condition'])) {
+        if (! in_array($task['weather_sensitivity'] ?? 'unknown', ['outdoor', 'travel_dependent'], true)) {
             return null;
         }
 
-        $activity = strtolower(implode(' ', array_filter([
-            $task['title'] ?? null,
-            $task['description'] ?? null,
-            $task['category'] ?? null,
-        ])));
-        if (! preg_match('/outdoor|outside|walk|hike|run|picnic|garden|yard|travel|commute|field|camp|errand|sports|bike|cycling|beach/i', $activity)) {
+        $forecast = $task['scheduled_weather'] ?? null;
+        if (! is_array($forecast) || empty($forecast['weather_condition'])) {
             return null;
         }
 
@@ -213,7 +208,7 @@ class ExplanationService
     {
         $reasonBullets = $this->buildRankReasonBullets($task);
         $overall = $this->buildOverallExplanation($task, $rank, $allRanked);
-        $factorBreakdown = $this->formatFactorBreakdown($task['breakdown'] ?? []);
+        $factorBreakdown = $this->formatFactorBreakdown($task['breakdown'] ?? [], $task);
         $weatherContext = $this->weatherContextExplanation($task);
         $recommendation = $this->taskRecommendation($task, $rank, count($allRanked));
         $whyNot = $this->buildWhyNotExplanation($task, $rank, $allRanked);
@@ -346,7 +341,7 @@ class ExplanationService
         ];
     }
 
-    public function formatFactorBreakdown(array $breakdown): array
+    public function formatFactorBreakdown(array $breakdown, array $task = []): array
     {
         if (empty($breakdown)) {
             return [];
@@ -360,6 +355,21 @@ class ExplanationService
         ];
 
         $formatted = [];
+        $importanceSource = match ($task['importance_source'] ?? 'legacy') {
+            'user' => 'User-provided rating.',
+            'ai' => 'Gemini importance suggestion, subject to the saved user controls.',
+            'heuristic' => 'Task-wording suggestion.',
+            'default' => 'System default.',
+            default => 'Importance source was not recorded for this task.',
+        };
+        $factorSources = [
+            'importance' => $importanceSource,
+            'urgency' => ! empty($task['urgency_manual'])
+                ? 'Urgency was manually set.'
+                : 'Calculated from the saved due date and time.',
+            'time_availability' => 'Automatic estimate from tracked pending-task deadlines; the historical input snapshot is not stored.',
+            'current_workload' => 'Automatic estimate from tracked pending tasks; the historical input snapshot is not stored.',
+        ];
         foreach ($labels as $key => $meta) {
             if (! isset($breakdown[$key])) {
                 continue;
@@ -372,6 +382,7 @@ class ExplanationService
                 'weight_label' => $meta['percent'],
                 'weighted' => $item['weighted'],
                 'formula' => "{$item['value']} × {$meta['percent']} = {$item['weighted']}",
+                'source' => $factorSources[$key],
             ];
         }
 

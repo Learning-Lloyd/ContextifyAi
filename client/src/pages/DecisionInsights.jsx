@@ -3,9 +3,6 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -16,8 +13,6 @@ import StatCard from '../components/StatCard';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import EmptyState from '../components/EmptyState';
 import { decisionService } from '../services/decisionService';
-
-const COLORS = ['#2563eb', '#7c3aed', '#94a3b8'];
 
 const CustomTooltip = ({ active, payload, label }) => {
   if (active && payload && payload.length) {
@@ -50,8 +45,7 @@ export default function DecisionInsights() {
           <div className="h-10 w-48 bg-[var(--app-muted)] rounded animate-pulse" />
           <LoadingSkeleton variant="stat-card" count={4} />
           <div className="grid lg:grid-cols-2 gap-6">
-            <LoadingSkeleton variant="chart" />
-            <LoadingSkeleton variant="chart" />
+          <LoadingSkeleton variant="chart" />
           </div>
         </div>
       </Layout>
@@ -68,11 +62,6 @@ export default function DecisionInsights() {
       </Layout>
     );
   }
-
-  const confidenceData = Object.entries(insights.confidence_distribution || {}).map(([level, count]) => ({
-    level,
-    count,
-  }));
 
   return (
     <Layout>
@@ -126,7 +115,7 @@ export default function DecisionInsights() {
             )}
 
         {/* Charts Grid */}
-        <div className="grid lg:grid-cols-2 gap-6">
+        <div>
           <div className="card p-6 shadow-sm space-y-3">
             <div>
               <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--app-text)]">
@@ -147,42 +136,6 @@ export default function DecisionInsights() {
             </div>
           </div>
 
-          <div className="card p-6 shadow-sm space-y-3">
-            <div>
-              <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--app-text)]">
-                Comparison confidence
-              </h3>
-              <p className="mt-1 text-xs text-[var(--app-text-secondary)]">{insights.comparison_confidence_basis || 'These labels describe score-gap bands between compared tasks; they are not statistical confidence estimates.'}</p>
-            </div>
-            {confidenceData.length > 0 ? (
-              <div className="pt-2">
-                <ResponsiveContainer width="100%" height={220}>
-                  <PieChart>
-                    <Pie
-                      data={confidenceData}
-                      dataKey="count"
-                      nameKey="level"
-                      cx="50%"
-                      cy="50%"
-                      outerRadius={75}
-                      innerRadius={45}
-                      paddingAngle={4}
-                      label={({ name, value }) => `${name}: ${value}`}
-                    >
-                      {confidenceData.map((_, i) => (
-                        <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip content={<CustomTooltip />} />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <p className="text-xs text-[var(--app-text-muted)] text-center py-16">
-                No confidence distribution data available
-              </p>
-            )}
-          </div>
         </div>
 
         {/* Recent Analyses Card */}

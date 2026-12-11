@@ -119,30 +119,56 @@ PROMPT;
             return null;
         }
 
-        $summary = trim((string) ($parsed['summary'] ?? ''));
-        if ($summary === '') {
+        $summary = $this->boundedText($parsed['summary'] ?? null, 600);
+        if ($summary === null) {
             return null;
         }
 
         $taskIdsByRef = collect($rankedTasks)->keyBy(fn ($task) => 'task_'.($task['rank'] ?? ''))->map(fn ($task) => (int) ($task['id'] ?? 0));
         $allowedRefs = collect($payload['tasks'] ?? [])->pluck('task_ref')->all();
+        $taskExplanations = [];
+        $rawExplanations = is_array($parsed['task_explanations'] ?? null) ? $parsed['task_explanations'] : [];
+        foreach (array_slice($rawExplanations, 0, count($allowedRefs)) as $item) {
+            if (! is_array($item) || ! is_string($item['task_ref'] ?? null)
+                || ! in_array($item['task_ref'], $allowedRefs, true)) {
+                continue;
+            }
+
+            $taskId = $taskIdsByRef[$item['task_ref']] ?? null;
+            $explanation = $this->boundedText($item['explanation'] ?? null, 400);
+            if ($taskId && $explanation !== null && ! array_key_exists($taskId, $taskExplanations)) {
+                $taskExplanations[$taskId] = $explanation;
+            }
+        }
+
+        $tips = [];
+        $rawTips = is_array($parsed['productivity_tips'] ?? null) ? $parsed['productivity_tips'] : [];
+        foreach (array_slice($rawTips, 0, 3) as $tip) {
+            $tip = $this->boundedText($tip, 180);
+            if ($tip !== null) {
+                $tips[] = $tip;
+            }
+        }
 
         return [
             'summary' => $summary,
-            'top_task_explanation' => trim((string) ($parsed['top_task_explanation'] ?? '')) ?: null,
-            'task_explanations' => collect((array) ($parsed['task_explanations'] ?? []))
-                ->filter(fn ($item) => is_array($item)
-                && isset($item['task_ref'], $item['explanation'])
-                    && in_array((string) $item['task_ref'], $allowedRefs, true))
-                ->mapWithKeys(fn ($item) => [($taskIdsByRef[(string) $item['task_ref']] ?? 0) => trim((string) $item['explanation'])])
-                ->filter(fn ($explanation) => $explanation !== '')
-                ->all(),
-            'productivity_tips' => array_values(array_filter((array) ($parsed['productivity_tips'] ?? []))),
-            'weather_advice' => isset($parsed['weather_advice']) && $parsed['weather_advice']
-                ? trim((string) $parsed['weather_advice'])
-                : null,
+            'top_task_explanation' => $this->boundedText($parsed['top_task_explanation'] ?? null, 400),
+            'task_explanations' => $taskExplanations,
+            'productivity_tips' => $tips,
+            'weather_advice' => $this->boundedText($parsed['weather_advice'] ?? null, 300),
             'source' => 'ai',
         ];
+    }
+
+    private function boundedText(mixed $value, int $maxLength): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $text = trim(strip_tags($value));
+
+        return $text === '' ? null : mb_substr($text, 0, $maxLength);
     }
 
     private function explainWithHeuristic(array $rankedTasks, ?array $weatherContext): array

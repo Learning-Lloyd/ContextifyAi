@@ -28,6 +28,7 @@ class TaskScoringTest extends TestCase
             'urgency' => 1,
             'time_availability' => 1,
             'current_workload' => 1,
+            'weather_sensitivity' => 'outdoor',
         ]);
 
         $response->assertCreated();
@@ -39,6 +40,8 @@ class TaskScoringTest extends TestCase
         $this->assertNotSame(1, $task['time_availability']);
         $this->assertNotSame(1, $task['current_workload']);
         $this->assertFalse($task['urgency_manual']);
+        $this->assertSame('outdoor', $task['weather_sensitivity']);
+        $this->assertSame('outdoor', Task::where('user_id', $user->id)->firstOrFail()->weather_sensitivity);
         $this->assertArrayNotHasKey('priority_score', $task);
         $this->assertGreaterThan(0, Task::where('user_id', $user->id)->firstOrFail()->priority_score);
     }
@@ -96,6 +99,54 @@ class TaskScoringTest extends TestCase
 
         $this->assertSame(2, Task::findOrFail($taskId)->importance);
         Http::assertNothingSent();
+    }
+
+    public function test_unchanged_task_text_reuses_ai_importance_but_changed_text_can_request_a_new_suggestion(): void
+    {
+        config([
+            'ai.enabled' => true,
+            'ai.provider' => 'gemini',
+            'ai.api_key' => 'test-only-key',
+            'ai.base_url' => 'https://gemini.test/v1beta',
+            'ai.model' => 'test-model',
+            'ai.retry_attempts' => 1,
+        ]);
+        Http::fake([
+            'https://gemini.test/*' => Http::sequence()
+                ->push(['candidates' => [['content' => ['parts' => [['text' => '{"importance":8,"reason":"The capstone milestone has a significant academic impact."}']]]]]])
+                ->push(['candidates' => [['content' => ['parts' => [['text' => '{"importance":6,"reason":"The revised task has a moderate impact."}']]]]]]),
+        ]);
+
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+        $created = $this->postJson('/api/tasks', [
+            'title' => 'Complete capstone milestone',
+            'description' => 'Prepare the final milestone draft.',
+            'due_date' => now()->addDays(5)->toDateString(),
+        ])->assertCreated()
+            ->assertJsonPath('task.importance', 8)
+            ->assertJsonPath('task.importance_source', 'ai');
+
+        $taskId = $created->json('task.id');
+        $this->putJson('/api/tasks/'.$taskId, [
+            'due_date' => now()->addDays(4)->toDateString(),
+            'due_time' => '10:00',
+            'estimated_time_minutes' => 120,
+        ])->assertOk()
+            ->assertJsonPath('task.importance', 8)
+            ->assertJsonPath('task.importance_source', 'ai');
+
+        Http::assertSentCount(1);
+
+        $this->putJson('/api/tasks/'.$taskId, [
+            'title' => 'Review optional reading',
+            'description' => 'Read the background chapter.',
+            'due_date' => now()->addDays(4)->toDateString(),
+        ])->assertOk()
+            ->assertJsonPath('task.importance', 6)
+            ->assertJsonPath('task.importance_source', 'ai');
+
+        Http::assertSentCount(2);
     }
 
     public function test_invalid_user_importance_is_rejected_by_the_backend(): void

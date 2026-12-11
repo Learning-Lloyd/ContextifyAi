@@ -12,7 +12,7 @@ const FACTOR_COLORS = {
   current_workload: '#64748B',
 };
 
-export default function FactorBar({ label, factorKey, value, weight, showFormula = false }) {
+export default function FactorBar({ label, factorKey, value, weight, source, showFormula = false }) {
   const numValue = Number(value) || 0;
   const numWeight = Number(weight) || 0;
   const weighted = (numValue * numWeight).toFixed(2);
@@ -41,6 +41,7 @@ export default function FactorBar({ label, factorKey, value, weight, showFormula
           style={{ width: `${fillPercent}%`, backgroundColor: color }}
         />
       </div>
+      {source && <p className="factor-source" title={source}>{source}</p>}
     </div>
   );
 }

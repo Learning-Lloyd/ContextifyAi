@@ -150,6 +150,7 @@ class WeatherService
                         ->map(function ($time, $hourIndex) use ($hourly) {
                             return [
                                 'time' => substr((string) $time, 11, 5),
+                                'weather_code' => isset($hourly['weather_code'][$hourIndex]) ? (int) $hourly['weather_code'][$hourIndex] : null,
                                 'weather_condition' => $this->mapWeatherCode(isset($hourly['weather_code'][$hourIndex]) ? (int) $hourly['weather_code'][$hourIndex] : null),
                                 'rain_probability' => $hourly['precipitation_probability'][$hourIndex] ?? null,
                             ];
@@ -159,6 +160,7 @@ class WeatherService
 
                     return [
                         'date' => $date,
+                        'weather_code' => isset($daily['weather_code'][$index]) ? (int) $daily['weather_code'][$index] : null,
                         'temperature_max' => $daily['temperature_2m_max'][$index] ?? null,
                         'temperature_min' => $daily['temperature_2m_min'][$index] ?? null,
                         'weather_condition' => $this->mapWeatherCode($daily['weather_code'][$index] ?? null),

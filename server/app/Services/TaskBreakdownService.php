@@ -23,18 +23,31 @@ PROMPT,
         );
 
         if (! is_array($result) || ! is_array($result['subtasks'] ?? null)) {
+            if ($result !== null) {
+                $this->aiClient->rejectMalformedResponse();
+            }
             return null;
         }
 
-        return collect($result['subtasks'])
+        $subtasks = collect($result['subtasks'])
             ->take(7)
-            ->map(fn ($item) => [
-                'title' => trim(mb_substr((string) ($item['title'] ?? ''), 0, 255)),
-                'description' => trim(mb_substr((string) ($item['description'] ?? ''), 0, 2000)),
+            ->filter(fn ($item) => is_array($item) && is_string($item['title'] ?? null))
+            ->map(fn (array $item) => [
+                'title' => trim(strip_tags(mb_substr($item['title'], 0, 255))),
+                'description' => is_string($item['description'] ?? null)
+                    ? trim(strip_tags(mb_substr($item['description'], 0, 2000)))
+                    : '',
             ])
             ->filter(fn (array $item) => $item['title'] !== '')
             ->values()
             ->all();
+
+        if (count($subtasks) < 3) {
+            $this->aiClient->rejectMalformedResponse();
+            return null;
+        }
+
+        return $subtasks;
     }
 
     public function unavailableMessage(): string
